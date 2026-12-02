@@ -1,0 +1,24 @@
+--- a/tmp/takeng-src/java/com/atakmap/map/layer/feature/gpkg/DefaultGeoPackageSchemaHandler3.java
++++ b/tmp/takeng-src/java/com/atakmap/map/layer/feature/gpkg/DefaultGeoPackageSchemaHandler3.java
+@@ -303,8 +303,19 @@
+                     if (srid != 4326)
+                         extent = GeometryTransformer.transform(extent, srid, 4326);
+                     final Envelope mbb = extent.getEnvelope();
+-                    final int lodLat = (int) Math.ceil(Math.log(180d / (mbb.maxY - mbb.minY)) / Math.log(2d));
+-                    final int lodLng = (int) Math.ceil(Math.log(360d / (mbb.maxX - mbb.minX)) / Math.log(2d));
++                    // macTAK (G4.2b): 5.5 divides by the extent's height and
++                    // width. A layer flat on one axis — a line of constant
++                    // latitude, a point layer — divides by 0, gets +infinity,
++                    // and (int) of that is Integer.MAX_VALUE: the clamp picks
++                    // tile 17, a 1.19 m/px threshold. GeoPackageFeatureDataStore2
++                    // .matches refuses any camera coarser than the threshold,
++                    // so one flat line hid at every zoom the engine draws at.
++                    // A degenerate axis says nothing about density; let only
++                    // the finite axis set the threshold.
++                    final double spanLat = mbb.maxY - mbb.minY;
++                    final double spanLng = mbb.maxX - mbb.minX;
++                    final int lodLat = spanLat > 0 ? (int) Math.ceil(Math.log(180d / spanLat) / Math.log(2d)) : 0;
++                    final int lodLng = spanLng > 0 ? (int) Math.ceil(Math.log(360d / spanLng) / Math.log(2d)) : 0;
+                     final int lod = Math.max(lodLat, lodLng) / 2;
+ 
+                     final int nTiles = (int) Math.ceil((double) numFeatures / targetFeaturesPerTile);
