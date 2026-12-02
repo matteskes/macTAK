@@ -532,6 +532,20 @@ jobs:
         if: needs.changes.outputs.changed == 'true'
         run: bash dev/g4/test/geopackage.sh dev/g2/build/geopackage
 
+      - name: "#298 debug: the GeoPackage gate three times, GL debug on (throwaway)"
+        # Not for main: names the GL call behind #298's frame-3
+        # GL_INVALID_OPERATION. Each run's legs keep their whole logs.
+        if: always() && needs.changes.outputs.changed == 'true'
+        env:
+          MACTAK_GL_DEBUG: '2'
+        run: |
+          rc=0
+          for i in 1 2 3; do
+            bash dev/g4/test/geopackage.sh "dev/g2/build/geopackage/debug$i" || rc=1
+          done
+          grep -h -B2 -A40 -E 'GL error|KHR_debug|mactak_egl' dev/g2/build/geopackage/debug*/*.log | head -400 || true
+          exit $rc
+
       - name: Open File Overlays rows onto their features (dev/g4/test/feature-rows.sh)
         # G4.2c1's gate: a KML's rows open onto their features in 5.5's
         # order, the lists' search finds features by name (a prefix for one

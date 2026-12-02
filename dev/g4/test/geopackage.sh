@@ -60,6 +60,7 @@ leg() {
   render --atak-dir "$dir" --out "$OUT/$name.png" "$@"
   rc=$?
   set -e
+  cp "$LOG" "$OUT/$name.log"   # the whole render log, kept with the leg's image
   echo "  $name (exit $rc)"
   show
   if [[ "$want" -eq 0 && "$rc" -ne 0 ]]; then
