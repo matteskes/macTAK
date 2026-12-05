@@ -21,7 +21,10 @@
 #
 # The line isn't horizontal on purpose: 5.5 shows a layer only below a
 # resolution worked out from its extent, and a flat line's extent has no
-# height, which puts that at zoom 17 (about 1.2 m a pixel).
+# height, which puts that at zoom 17 (about 1.2 m a pixel). The flat leg
+# says a line of constant latitude must draw anyway, with
+# dev/g1/patches/geopackage-flat-extent-lod.patch making the degenerate
+# axis abstain from that maths.
 #
 # usage: geopackage.sh [OUT-DIR]
 # needs: what dev/g2/render/run.sh needs (make build-angle, make gdal-java)
@@ -41,6 +44,8 @@ AT="37.795,-122.445"
 RUN="37.79483,-122.44600,37.79517,-122.44400"
 WHITE="$RUN,ffffff,30,100,96"
 NONE="$RUN,ffffff,0,0,96"
+# the flat leg's line: same points, one latitude, so the check runs level
+FLAT="37.79500,-122.44600,37.79500,-122.44400,ffffff,30,100,96"
 
 render() { bash "$ROOT/dev/g2/render/run.sh" --size 256x256 --at "$AT" --res 2 "$@" > "$LOG" 2>&1; }
 show() { grep -E '^render-smoke: (GeoPackage|geopackage|overlays removed|expect|PASS|FAIL)' "$LOG" | sed 's/^/    /' || true; }
@@ -49,6 +54,17 @@ SRC="$WORK/src"
 mkdir -p "$SRC"
 ogr2ogr -f GPKG -nln geopackage_line "$SRC/line.gpkg" "$FIX/geopackage-line.geojson"
 ogr2ogr -f GPKG -nln geopackage-line "$SRC/quoted.gpkg" "$FIX/geopackage-line.geojson"
+
+# a flat line: 5.5's density estimate divides by the extent's height, so a
+# line of constant latitude put its threshold at zoom 17 and hid at every
+# zoom the engine draws (dev/g1/patches/geopackage-flat-extent-lod.patch)
+cat > "$SRC/flat.geojson" <<'JSON'
+{"type": "FeatureCollection",
+ "features": [{"type": "Feature",
+               "properties": {"name": "G4.2b flat line"},
+               "geometry": {"type": "LineString", "coordinates": [[-122.4462, 37.7950], [-122.4438, 37.7950]]}}]}
+JSON
+ogr2ogr -f GPKG -nln geopackage_flat "$SRC/flat.gpkg" "$SRC/flat.geojson"
 
 status=0
 # leg NAME WANT ATAK-DIR ARGS... : render with --atak-dir ATAK-DIR; WANT 0
@@ -110,6 +126,13 @@ leg hide 0 "$A" --expect-run "$WHITE" --hide-geopackage "$A/line.gpkg" --expect-
 leg delete 0 "$A" --expect-run "$WHITE" --delete-geopackage "$A/line.gpkg" --expect-removed-run "$NONE"
 leg after-delete 1 "$A" --settle 1500 --expect-run "$WHITE"
 
+# the flat line: added to overlays/ of a fresh directory, it draws at the
+# test camera — 5.5's threshold from a zero-height extent hid it at every
+# zoom, which is what the LOD patch is for
+mkdir -p "$WORK/flat/overlays"
+cp "$SRC/flat.gpkg" "$WORK/flat/overlays/"
+leg flat 0 "$WORK/flat" --expect-run "$FLAT"
+
 # 5.5 can't open a table whose name needs quoting: the import fails
 Q="$WORK/quoted"
 mkdir -p "$Q"
@@ -123,6 +146,6 @@ leg empty 1 "$WORK/empty" --settle 1500 --expect-run "$WHITE"
 says empty "#ffffff +/-96, want 30-100%: FAIL"
 
 if [[ "$status" -eq 0 ]]; then
-  echo "[geopackage] PASS: a GeoPackage draws from overlays/, when imported and after a relaunch; a second import is ignored; hide and delete take it off the map; a quoted table name fails as in 5.5; the check fails with nothing to see"
+  echo "[geopackage] PASS: a GeoPackage draws from overlays/, when imported and after a relaunch; a second import is ignored; hide and delete take it off the map; a line of constant latitude draws despite 5.5's zoom-17 threshold; a quoted table name fails as in 5.5; the check fails with nothing to see"
 fi
 exit "$status"

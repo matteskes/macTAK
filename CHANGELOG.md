@@ -92,7 +92,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   but compared only the minor number, so it rejected the bundled 5.1; a
   patch compares the whole version. As in 5.5:
   - a layer shows only when zoomed in past a level worked out from its
-    extent;
+    extent; a patch lets a layer flat on one axis (a line of constant
+    latitude, a point layer) draw anyway, because 5.5's estimate divides
+    by that axis and hid the layer at every zoom the engine draws at;
   - a table whose name needs quoting in SQL (`my-table`) fails to import;
   - a table row under a GeoPackage has no Go To, and deleting it does
     nothing; delete the file's row instead.

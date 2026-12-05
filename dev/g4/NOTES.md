@@ -1056,8 +1056,13 @@ catalog of their own, `Databases/GeoPackageImports.sqlite`.
   adds a second layer.
 - A layer shows only below a resolution worked out from its extent
   (`estimateDisplayThreshold`), and the engine fades it in near that
-  threshold. A flat line's extent has no height, which puts it at zoom 17,
-  about 1.19 m a pixel; the gate's line is diagonal for that reason.
+  threshold. The estimate divides by the extent's height and width, so a
+  layer flat on one axis — a line of constant latitude, a point layer —
+  divided by 0, clamped to zoom 17 (about 1.19 m a pixel), and hid at
+  every zoom the engine draws at.
+  `dev/g1/patches/geopackage-flat-extent-lod.patch` lets a degenerate
+  axis abstain from the maths, and the gate's `flat` leg draws a level
+  line. The fade near the threshold is stock 5.5, unchanged.
 - That estimate puts the table name in its SQL unquoted, so a table such
   as `geopackage-line` fails to open, and the import fails.
 - A GeoPackage's root rows have no GoTo, and their Delete does nothing

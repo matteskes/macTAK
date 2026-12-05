@@ -56,6 +56,12 @@ public final class GraphicsSelfTest {
         File notAnImage = new File(dir, "not-an-image.png");
         Files.write(notAnImage.toPath(), "not an image".getBytes("US-ASCII"));
 
+        // One warm-up round before measuring: the first decode starts the AWT
+        // toolkit, and the JBR's Metal pipeline keeps its shaders.metallib
+        // open for the life of the process — one system library, held once,
+        // not a leak. Issue 131's leak grows with every round, so counting
+        // only the rounds after the toolkit wakes keeps the promise.
+        warmUp(dir);
         final int before = openDescriptors();
         for (int i = 0; i < DECODE_ROUNDS; i++) {
             BitmapRegionDecoder decoder = BitmapRegionDecoder.newInstance(png.getPath(), false);
@@ -78,6 +84,16 @@ public final class GraphicsSelfTest {
         check(openDescriptors() == beforeFailure,
                 "a failed newInstance leaves the descriptor count at " + beforeFailure
                         + " (now " + openDescriptors() + ")");
+    }
+
+    /** One full open-decode-recycle round with no measurement, to wake the toolkit. */
+    private static void warmUp(File dir) throws IOException {
+        File png = new File(dir, "warm.png");
+        ImageIO.write(new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_ARGB), "png", png);
+        BitmapRegionDecoder decoder = BitmapRegionDecoder.newInstance(png.getPath(), false);
+        Bitmap region = decoder.decodeRegion(new Rect(0, 0, SIZE / 2, SIZE / 2), new BitmapFactory.Options());
+        if (region == null) throw new IOException("warm-up decodeRegion returned null");
+        decoder.recycle();
     }
 
     private static boolean paintedRed(Bitmap bitmap, int x, int y) {
