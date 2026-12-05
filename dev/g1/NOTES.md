@@ -2975,3 +2975,135 @@ Executed 433 tests, with 1 test skipped and 0 failures (0 unexpected) in 226.850
 
 The last line is `make test-app`: the app's mutual TLS, QUIC and enrollment
 legs on the patched commo.
+
+## G1.35 — crypto floor b1: forward-secret TLS 1.2 suites and the legacy TLS switch in commo (2026-12-04, branch `g1/crypto-floor-suites`, part of issue 316)
+
+ADR 0001's item A2, commo's half. Patch
+`patches/commo/0012-crypto-floor-suites-legacy-tls.patch`, on top of
+0011. The app's setting (shim, `CommoClient`, the server's details) is b2.
+
+**The suites.** `applyTlsFloor` now also sets the TLS 1.2 cipher list
+`MACTAK_TLS12_CIPHERS`: ECDHE-ECDSA and ECDHE-RSA with AES-256-GCM,
+ChaCha20-Poly1305 and AES-128-GCM, then DHE-RSA with AES-256-GCM and
+AES-128-GCM. No static RSA key exchange, no CBC, no SHA-1 MAC, no PSK or
+SRP. `SSL_CTX_set_cipher_list` doesn't touch TLS 1.3's suites
+(`SSL_CTX_set_ciphersuites`), which stay at OpenSSL's. Every context 0011
+reaches gets the list, so it replaces 5.5's OpenSSL `DEFAULT` on the
+streaming connection and on curl's URL and file requests, and its
+`DEFAULT:!ECDH` in `configSSLForConnection` (mission-package transfers).
+
+**The switch.** Legacy TLS compatibility is a new overload of
+`Commo::addStreamingInterface` and `Commo::enrollmentInit`, in C++ and
+Java, ending in `bool legacyTls`. The old signatures stay and pass false.
+It brings back 5.5's lists for one server:
+
+- streaming: the `SSL_CTX` is every server's, so the list goes on that
+  connection's `SSL` (`SSL_set_cipher_list(ssl, "DEFAULT")`) right after
+  `SSL_new`. The flag lives in the interface's `SSLConfiguration`;
+- that server's mission-package transfers: `configSSLForConnection` reads
+  the same flag and sets `DEFAULT:!ECDH`, 5.5's list there;
+- enrollment: `EnrollmentRequest` passes it to each `URLRequest`, whose
+  `sslCtxSetup` sets `DEFAULT`.
+
+The TLS 1.2 minimum and the groups stay as the floor sets them. For QUIC
+(TLS 1.3 only) the switch reaches only the server's transfers, and TCP
+ignores it.
+
+commo logs it at WARNING. Once when the interface is added ("legacy TLS
+compatibility is on"). On every TLS 1.2 handshake that used it, naming the
+version and suite. On every transfer or enrollment request that used it.
+Without the switch, a handshake that fails with a handshake-failure alert
+gets a second ERROR line naming the switch, since that is what a server
+with only older suites sends. `atak-headless --legacy-tls` sets it for
+the canary.
+
+### Traps
+
+- **A defaulted parameter on commo's public API is an ABI break.** The
+  first cut added `bool legacyTls = false` to the existing
+  `addStreamingInterface` and `enrollmentInit`. The canaries passed, but
+  `make test-app` failed to link: "Undefined symbols ...
+  Commo::enrollmentInit(int*, char const*, ...)", referenced from
+  `_mactak_commo_enroll_init`. The shim compiles against the unpatched
+  `src/commoncommo/core/include` (`app/Package.swift`), and a default
+  argument changes the mangled name. Until 0012 no commo patch touched a
+  public header. 0012 adds overloads instead and keeps the old symbols.
+  b2's shim call needs the patched header, so it must stage it.
+- **patches/commo/0001's `[commo-diag]` lines are WARNINGs.** A leg that
+  printed every `commo[WARNING]` line to show the legacy log buried it
+  under the I/O diagnostics. `tls-floor.sh` drops lines with
+  `[commo-diag]`.
+- **The switch doesn't apply to TLS 1.3, so its log shouldn't claim it
+  did.** The first build logged "connected with legacy TLS compatibility:
+  TLSv1.3, TLS_AES_256_GCM_SHA384" on the TLS 1.3 legs with the switch
+  on. It now logs only when the handshake negotiated TLS 1.2
+  (`SSL_version(ssl) < TLS1_3_VERSION`), and the TLS 1.3 legacy legs check
+  that the line is absent.
+
+### The guards
+
+`make test-tls-floor` gains eight legs. Each TLS 1.2 server offers one
+suite, so a connection proves that suite was negotiated:
+
+| Leg | Before 0012 | With 0012 |
+|---|---|---|
+| TLS 1.2, ECDHE-RSA-AES128-GCM-SHA256 | connects | connects |
+| TLS 1.2, ECDHE-RSA-CHACHA20-POLY1305 | connects | connects |
+| TLS 1.2, DHE-RSA-AES256-GCM-SHA384 | connects | connects |
+| TLS 1.2, AES128-GCM-SHA256 (static RSA) | **connects** | refused, log names the switch |
+| TLS 1.2, ECDHE-RSA-AES128-SHA (CBC-SHA1) | **connects** | refused, log names the switch |
+| the same two, `--legacy-tls` | — | connect, log says so |
+| TLS 1.3, both hybrid groups, `--legacy-tls` | — | connect, no legacy line |
+
+The "before" column for the two below-floor servers is the main checkout's
+commo (no 0012) through its own atak-headless: both came up
+(`headless: iface-up`).
+
+CI's JVM compile gate javac'd the commo API from the unpatched checkout,
+so `HeadlessCLI`'s `--legacy-tls` call would fail to compile there. The
+step now applies `dev/g1/patches/commo` to a copy first, as
+`build-commo.sh` does.
+
+`make test-commo-https` gains three legs through enrollment's first
+request. `http-witness.py --tls12-ciphers LIST` serves TLS 1.2 with just
+LIST. `floor-gcm` (ECDHE-RSA-AES128-GCM-SHA256) reaches the server,
+`floor-rsa` (AES128-GCM-SHA256) is refused before any request, and
+`legacy-rsa` (the same server, `CommoHttpsTest ... legacy-tls`) reaches it
+and commo logs the switch.
+
+The run with 0012:
+
+```text
+[tls-floor] ok   tls12-static-rsa: refuse (floor)
+    commo[ERROR] Error making SSL connection: error:0A000410:SSL routines::ssl/tls alert handshake failure
+    commo[ERROR] Streaming interface ssl:127.0.0.1:18193 refused the handshake: it may only offer TLS 1.2 cipher suites below the crypto floor (no forward secrecy, or CBC). Its legacy TLS compatibility switch reaches it (ADR 0001)
+[tls-floor] ok   tls12-static-rsa: accept (legacy)
+    commo[WARNING] Streaming interface ssl:127.0.0.1:18195: legacy TLS compatibility is on; its TLS 1.2 connections and transfers may use ATAK 5.5's cipher lists, below the crypto floor (ADR 0001)
+    commo[WARNING] Streaming interface ssl:127.0.0.1:18195 connected with legacy TLS compatibility: TLSv1.2, AES128-GCM-SHA256
+[tls-floor] ok   tls12-cbc-sha1: accept (legacy)
+    commo[WARNING] Streaming interface ssl:127.0.0.1:18196 connected with legacy TLS compatibility: TLSv1.2, ECDHE-RSA-AES128-SHA
+[tls-floor] PASS: TLS 1.1 refused; TLS 1.2 forward-secret AEAD only, older suites behind the legacy switch; every TLS 1.3 group reached, hybrid post-quantum included
+[commo-https] ok   floor-gcm: the request reached the server (URL_NO_RESOURCE null)
+[commo-https] ok   floor-rsa: refused before any request (SSL_OTHER_ERROR TLS connect error: error:0A000410:SSL routines::ssl/tls alert handshake failure)
+[commo-https] ok   legacy-rsa: the request reached the server (URL_NO_RESOURCE null)
+```
+
+`build-commo.sh` applies the patch and passes its four canaries ("G1.2
+comms stack OK"). With the change, these pass on the dev Mac:
+
+```text
+[tls-test] PASS: server certs accepted, client-only impostors refused (OpenTAKServer profiles included)
+[quic-test] PASS: commo streams over QUIC, refuses a clientAuth-only server certificate, names a failed handshake's cause, and delivers peer to peer over QUIC
+[commo-https] PASS: commo's https path verifies the CA it is given; refuses another CA, a wrong host name and a client-only certificate; holds the TLS 1.2 floor unless legacy TLS compatibility is on; doesn't crash
+[mp-server] PASS: commo's mission-package web server answers on its plain port and through its HTTPS proxy
+[g1-roundtrip] PASS — both ifaces up, B's presence+marker relayed to A, A's presence relayed to B, both persisted in the tracks DBs
+Executed 433 tests, with 1 test skipped and 0 failures (0 unexpected) in 221.764 (221.809) seconds
+```
+
+The last line is `make test-app`, which links the shim against the
+patched commo through the kept 5.5 signatures.
+
+Not covered by a canary: the switch on mission-package transfers
+(`configSSLForConnection`), which needs a TAK server's HTTPS file
+endpoints. It shares its flag with the streaming leg and is reviewed by
+hand; the exit matrix (#319) runs it against a real server.

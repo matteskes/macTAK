@@ -23,6 +23,7 @@
 #
 # usage: atak-headless --connect host:port [--uid UID] [--callsign CS]
 #                      [--duration SECONDS] [--send-marker LAT LON] [--db PATH]
+#                      [--cert CLIENT.p12 --ca TRUSTSTORE.p12 [--legacy-tls]]
 #        atak-headless --datapackage FILE
 #        atak-headless --layer FILE [--layer FILE ...] [--layer-db DIR]
 #                      [--expect-features N] [--quiet]

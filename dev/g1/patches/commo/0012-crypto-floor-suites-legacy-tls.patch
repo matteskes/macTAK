@@ -1,0 +1,596 @@
+diff --git a/core/impl/commo.cpp b/core/impl/commo.cpp
+--- a/core/impl/commo.cpp
++++ b/core/impl/commo.cpp
+@@ -927,12 +927,27 @@ StreamingNetInterface* Commo::addStreamingInterface(
+         const char *caCertPassword,
+         const char *username, const char *password,
+         CommoResult *result)
++{
++    return addStreamingInterface(transport, hostname, port, types, nTypes,
++            clientCert, clientCertLen, caCert, caCertLen, certPassword,
++            caCertPassword, username, password, result, false);
++}
++
++StreamingNetInterface* Commo::addStreamingInterface(
++        netinterfaceenums::StreamingTransport transport,
++        const char *hostname, int port, const CoTMessageType *types,
++        size_t nTypes, const uint8_t *clientCert, size_t clientCertLen,
++        const uint8_t *caCert, size_t caCertLen,
++        const char *certPassword,
++        const char *caCertPassword,
++        const char *username, const char *password,
++        CommoResult *result, bool legacyTls)
+ {
+     return impl->streamMgmt->addStreamingInterface(transport,
+             hostname, port, types,
+             nTypes, clientCert, clientCertLen,
+             caCert, caCertLen, certPassword, caCertPassword,
+-            username, password, result);
++            username, password, result, legacyTls);
+ }
+ 
+ CommoResult Commo::removeStreamingInterface(StreamingNetInterface *iface)
+@@ -1186,6 +1201,30 @@ CommoResult Commo::enrollmentInit(int *enrollmentId,
+                                   const char *keyPass,
+                                   int keyLen,
+                                   const char *clientVersionInfo)
++{
++    return enrollmentInit(enrollmentId, host, port, verifyHost, user,
++                          password, useTokenAuth, caCert, caCertLen,
++                          caCertPassword, clientCertPassword,
++                          enrolledTrustPassword, keyPass, keyLen,
++                          clientVersionInfo, false);
++}
++
++CommoResult Commo::enrollmentInit(int *enrollmentId,
++                                  const char *host,
++                                  int port,
++                                  bool verifyHost,
++                                  const char *user,
++                                  const char *password,
++                                  bool useTokenAuth,
++                                  const uint8_t *caCert,
++                                  size_t caCertLen,
++                                  const char *caCertPassword,
++                                  const char *clientCertPassword,
++                                  const char *enrolledTrustPassword,
++                                  const char *keyPass,
++                                  int keyLen,
++                                  const char *clientVersionInfo,
++                                  bool legacyTls)
+ {
+     {
+         thread::Lock lock(impl->mpMutex);
+@@ -1207,7 +1246,8 @@ CommoResult Commo::enrollmentInit(int *enrollmentId,
+                                   enrolledTrustPassword,
+                                   keyPass,
+                                   keyLen,
+-                                  clientVersionInfo);
++                                  clientVersionInfo,
++                                  legacyTls);
+ }
+ 
+ CommoResult Commo::enrollmentStart(int enrollmentId)
+diff --git a/core/impl/enrollmentmanager.cpp b/core/impl/enrollmentmanager.cpp
+--- a/core/impl/enrollmentmanager.cpp
++++ b/core/impl/enrollmentmanager.cpp
+@@ -174,7 +174,8 @@ CommoResult EnrollmentManager::enrollmentInit(int *enrollmentId,
+                                               const char *enrolledTrustPassword,
+                                               const char *keyPass,
+                                               int keyLen,
+-                                              const char *clientVersionInfo)
++                                              const char *clientVersionInfo,
++                                              bool legacyTls)
+ {
+     Lock lock(requestsMutex);
+ 
+@@ -201,16 +202,17 @@ CommoResult EnrollmentManager::enrollmentInit(int *enrollmentId,
+             ourUid,
+             logger,
+             crypto);
++        req->legacyTls = legacyTls;
+         
+         allRequests[nextId] = req;
+         newRequests[nextId] = req;
+         *enrollmentId = nextId;
+ 
+         InternalUtils::logprintf(logger, CommoLogger::LEVEL_DEBUG,
+-            "enrollment new - id %d host=%s port=%d auth=%s versiontoken=%s hostverification=%s", 
++            "enrollment new - id %d host=%s port=%d auth=%s versiontoken=%s hostverification=%s legacytls=%s", 
+             nextId, host, port, useTokenAuth ? "token" : "basic", 
+             clientVersionInfo ? clientVersionInfo : "(null)",
+-            verifyHost ? "on" : "off");
++            verifyHost ? "on" : "off", legacyTls ? "on" : "off");
+ 
+         nextId++;
+     } catch (SSLArgException &ex) {
+@@ -396,6 +398,7 @@ EnrollmentRequest::EnrollmentRequest(
+             keyPassword(),
+             keyLen(keyLen),
+             clientVersionInfo(),
++            legacyTls(false),
+             privKeyPem(),
+             csr()
+ {
+@@ -453,6 +456,7 @@ URLRequest *EnrollmentRequest::createURLRequest() COMMO_THROW(std::invalid_argum
+     std::string url = ss.str();
+     
+     EnrollmentURLRequest *ret = new EnrollmentURLRequest(this, url, urlType);
++    ret->legacyTls = legacyTls;
+     if (step == ENROLL_STEP_SIGN) {
+         const uint8_t *ccsr = (const uint8_t *)csr.c_str();
+         ret->uploadDocBuffer.insert(ret->uploadDocBuffer.end(), ccsr, ccsr + csr.length());
+diff --git a/core/impl/enrollmentmanager.h b/core/impl/enrollmentmanager.h
+--- a/core/impl/enrollmentmanager.h
++++ b/core/impl/enrollmentmanager.h
+@@ -45,6 +45,9 @@ struct EnrollmentRequest
+     int keyLen;
+     // empty string means don't send
+     std::string clientVersionInfo;
++    // Legacy TLS compatibility (ADR 0001 item A2, #316), for every
++    // request of this enrollment
++    bool legacyTls;
+ 
+     // invalid until KEYGEN step completed    
+     std::string privKeyPem;
+@@ -117,7 +120,8 @@ public:
+                                const char *enrolledTrustPassword,
+                                const char *keyPass,
+                                int keyLen,
+-                               const char *clientVersionInfo);
++                               const char *clientVersionInfo,
++                               bool legacyTls = false);
+     CommoResult enrollmentStart(int enrollmentId);
+     
+     // URLRequestIO
+diff --git a/core/impl/internalutils.cpp b/core/impl/internalutils.cpp
+--- a/core/impl/internalutils.cpp
++++ b/core/impl/internalutils.cpp
+@@ -256,6 +256,22 @@ bool InternalUtils::urlReplaceHost(std::string *url, const char *newHost)
+ #define MACTAK_TLS_GROUPS "*X25519MLKEM768:*X25519:secp256r1:secp384r1:" \
+                           "SecP384r1MLKEM1024:ffdhe3072:ffdhe2048"
+ 
++// TLS 1.2 suites (ADR 0001 item A2, #316): forward-secret and AEAD only.
++// ECDHE with AES-GCM or ChaCha20-Poly1305, then DHE-RSA with AES-GCM. No
++// static RSA key exchange, no CBC, no SHA-1 MAC, no PSK or SRP. TLS 1.3
++// suites are set apart (SSL_CTX_set_ciphersuites) and left at OpenSSL's.
++#define MACTAK_TLS12_CIPHERS "ECDHE-ECDSA-AES256-GCM-SHA384:" \
++                             "ECDHE-RSA-AES256-GCM-SHA384:" \
++                             "ECDHE-ECDSA-CHACHA20-POLY1305:" \
++                             "ECDHE-RSA-CHACHA20-POLY1305:" \
++                             "ECDHE-ECDSA-AES128-GCM-SHA256:" \
++                             "ECDHE-RSA-AES128-GCM-SHA256:" \
++                             "DHE-RSA-AES256-GCM-SHA384:" \
++                             "DHE-RSA-AES128-GCM-SHA256"
++
++const char *const InternalUtils::LEGACY_TLS12_CIPHERS = "DEFAULT";
++const char *const InternalUtils::LEGACY_MISSION_PACKAGE_CIPHERS = "DEFAULT:!ECDH";
++
+ bool InternalUtils::applyTlsFloor(SSL_CTX *ctx)
+ {
+     if (!ctx)
+@@ -265,7 +281,8 @@ bool InternalUtils::applyTlsFloor(SSL_CTX *ctx)
+     if ((minVersion == 0 || minVersion < TLS1_2_VERSION) &&
+             SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) != 1)
+         return false;
+-    return SSL_CTX_set1_groups_list(ctx, MACTAK_TLS_GROUPS) == 1;
++    return SSL_CTX_set1_groups_list(ctx, MACTAK_TLS_GROUPS) == 1 &&
++           SSL_CTX_set_cipher_list(ctx, MACTAK_TLS12_CIPHERS) == 1;
+ }
+ 
+ bool InternalUtils::urlReplacePort(std::string *url, int port)
+diff --git a/core/impl/internalutils.h b/core/impl/internalutils.h
+--- a/core/impl/internalutils.h
++++ b/core/impl/internalutils.h
+@@ -180,12 +180,21 @@ public:
+     // true if replacement succeeds, else false
+     static bool urlReplacePort(std::string *url, int port);
+ 
+-    // macTAK crypto floor (ADR 0001, #315): every TLS context commo makes,
+-    // its own and curl's, goes through here. Raises the minimum version to
+-    // TLS 1.2, never lowering a higher one (QUIC's TLS 1.3), and sets the
+-    // groups (MACTAK_TLS_GROUPS). false if OpenSSL refuses either.
++    // macTAK crypto floor (ADR 0001, #315, #316): every TLS context commo
++    // makes, its own and curl's, goes through here. Raises the minimum
++    // version to TLS 1.2, never lowering a higher one (QUIC's TLS 1.3), and
++    // sets the groups (MACTAK_TLS_GROUPS) and the TLS 1.2 cipher suites
++    // (MACTAK_TLS12_CIPHERS). false if OpenSSL refuses any of them.
+     static bool applyTlsFloor(SSL_CTX *ctx);
+ 
++    // Legacy TLS compatibility (ADR 0001 item A2, #316): ATAK 5.5's TLS 1.2
++    // cipher lists, for one server whose switch is on. 5.5 used OpenSSL's
++    // DEFAULT on the streaming connection and for enrollment, and
++    // DEFAULT:!ECDH on mission-package transfers. TLS 1.3 suites, the
++    // groups and the TLS 1.2 minimum stay as the floor sets them.
++    static const char *const LEGACY_TLS12_CIPHERS;
++    static const char *const LEGACY_MISSION_PACKAGE_CIPHERS;
++
+     static bool computeSha256Hash(std::string *hashOut, const char *filename, std::shared_ptr<FileIOProvider>& provider);
+ 
+     // Reads certData and populates *cert, *privKey, and ca with 
+diff --git a/core/impl/streamingsocketmanagement.cpp b/core/impl/streamingsocketmanagement.cpp
+--- a/core/impl/streamingsocketmanagement.cpp
++++ b/core/impl/streamingsocketmanagement.cpp
+@@ -133,7 +133,8 @@ StreamingNetInterface *StreamingSocketManagement::addStreamingInterface(
+         const uint8_t *caCert, size_t caCertLen,
+         const char *certPassword,
+         const char *caCertPassword,
+-        const char *username, const char *password, CommoResult *resultCode)
++        const char *username, const char *password, CommoResult *resultCode,
++        bool legacyTls)
+ {
+     CommoResult rc = COMMO_ILLEGAL_ARGUMENT;
+     StreamingNetInterface *ret = NULL;
+@@ -228,6 +229,11 @@ StreamingNetInterface *StreamingSocketManagement::addStreamingInterface(
+             rc = COMMO_ILLEGAL_ARGUMENT;
+             goto done;
+         }
++        if (legacyTls && ctx->getSSLConfig()) {
++            ctx->getSSLConfig()->legacyTls = true;
++            InternalUtils::logprintf(logger, CommoLogger::LEVEL_WARNING,
++                    "Streaming interface %s: legacy TLS compatibility is on; its TLS 1.2 connections and transfers may use ATAK 5.5's cipher lists, below the crypto floor (ADR 0001)", epString.c_str());
++        }
+         contexts.insert(ContextMap::value_type(epString, ctx));
+ 
+         ctx->broadcastCoTTypes.insert(types, types + nTypes);
+@@ -424,10 +430,17 @@ void StreamingSocketManagement::configSSLForConnection(std::string streamingEndp
+         throw std::invalid_argument("couldn't apply the TLS floor");
+     SSL_CTX_use_certificate(sslCtx, sslConfig->cert);
+     SSL_CTX_use_PrivateKey(sslCtx, sslConfig->key);
+-    // Disable ECDH ciphers as demo.atakserver.com fails when they are
+-    // enabled.  See:  https://bugs.launchpad.net/ubuntu/+source/openssl/+bug/1475228
+-    // for similar issues with other servers.
+-    SSL_CTX_set_cipher_list(sslCtx, "DEFAULT:!ECDH");
++    // 5.5 disabled ECDH here for demo.atakserver.com (see
++    // https://bugs.launchpad.net/ubuntu/+source/openssl/+bug/1475228).
++    // The floor's suites replace that list (ADR 0001 item A2, #316); a
++    // server with legacy TLS compatibility on gets it back.
++    if (sslConfig->legacyTls) {
++        if (SSL_CTX_set_cipher_list(sslCtx,
++                InternalUtils::LEGACY_MISSION_PACKAGE_CIPHERS) != 1)
++            throw std::invalid_argument("couldn't set the legacy TLS cipher list");
++        InternalUtils::logprintf(logger, CommoLogger::LEVEL_WARNING,
++                "Mission package transfer for %s: legacy TLS compatibility, ATAK 5.5's %s cipher list", streamingEndpoint.c_str(), InternalUtils::LEGACY_MISSION_PACKAGE_CIPHERS);
++    }
+ 
+     // Can't use the cert store in sslConfig as it is used internally and they
+     // don't share well in our current openssl version (set_cert_store does
+@@ -1968,6 +1981,12 @@ bool StreamingSocketManagement::SSLConnectionContext::connectionDoPost(bool *reb
+         if (!ssl)
+             throw SocketException(netinterfaceenums::ERR_INTERNAL,
+                                   "ssl context creation failed");
++        // The SSL_CTX is every server's; the switch is this one's
++        // (ADR 0001 item A2, #316)
++        if (sslConfig->legacyTls &&
++                SSL_set_cipher_list(ssl, InternalUtils::LEGACY_TLS12_CIPHERS) != 1)
++            throw SocketException(netinterfaceenums::ERR_INTERNAL,
++                                  "setting the legacy TLS cipher list failed");
+         // Set certs and key into the context.
+         // These functions use the pointers as-is, no copies
+         SSL_use_certificate(ssl, sslConfig->cert);
+@@ -2003,6 +2022,11 @@ bool StreamingSocketManagement::SSLConnectionContext::connectionDoPost(bool *reb
+                                   "server certificate failed verification - check truststore");
+         }
+ 
++        // TLS 1.3 is untouched by the switch: log only a TLS 1.2 handshake
++        if (sslConfig->legacyTls && SSL_version(ssl) < TLS1_3_VERSION)
++            InternalUtils::logprintf(logger, CommoLogger::LEVEL_WARNING,
++                    "Streaming interface %s connected with legacy TLS compatibility: %s, %s", remoteEndpoint.c_str(), SSL_get_version(ssl), SSL_get_cipher_name(ssl));
++
+         // Clear writeState now that we are connected!
+         writeState = SSLConnectionContext::WANT_NONE;
+ 
+@@ -2037,10 +2061,16 @@ bool StreamingSocketManagement::SSLConnectionContext::connectionDoPost(bool *reb
+             return false;
+         } else {
+             if (r == SSL_ERROR_SSL) {
++                unsigned long errCode = ERR_get_error();
+                 char msg[1024];
+-                ERR_error_string_n(ERR_get_error(), msg, sizeof(msg));
++                ERR_error_string_n(errCode, msg, sizeof(msg));
+                 msg[1023] = '\0';
+                 InternalUtils::logprintf(logger, CommoLogger::LEVEL_ERROR, "Error making SSL connection: %s", msg);
++                // A server whose TLS 1.2 suites are all below the floor
++                // answers with a handshake failure (ADR 0001 item A2, #316)
++                if (!sslConfig->legacyTls &&
++                        ERR_GET_REASON(errCode) == SSL_R_SSLV3_ALERT_HANDSHAKE_FAILURE)
++                    InternalUtils::logprintf(logger, CommoLogger::LEVEL_ERROR, "Streaming interface %s refused the handshake: it may only offer TLS 1.2 cipher suites below the crypto floor (no forward secrecy, or CBC). Its legacy TLS compatibility switch reaches it (ADR 0001)", remoteEndpoint.c_str());
+                 fatallyErrored = true;
+             } else if (r == SSL_ERROR_SYSCALL) {
+                 fatallyErrored = true;
+@@ -2616,7 +2646,8 @@ StreamingSocketManagement::SSLConfiguration::SSLConfiguration(
+                 cert(NULL),
+                 key(NULL),
+                 certChecker(),
+-                caCerts(NULL)
++                caCerts(NULL),
++                legacyTls(false)
+ {
+     // Attempt to parse cert info
+     EVP_PKEY *privKey;
+diff --git a/core/impl/streamingsocketmanagement.h b/core/impl/streamingsocketmanagement.h
+--- a/core/impl/streamingsocketmanagement.h
++++ b/core/impl/streamingsocketmanagement.h
+@@ -64,7 +64,8 @@ public:
+             const char *caCertPassword,
+             const char *username,
+             const char *password,
+-            CommoResult *resultCode);
++            CommoResult *resultCode,
++            bool legacyTls = false);
+     CommoResult removeStreamingInterface(std::string *endpoint, StreamingNetInterface *iface);
+     void reconnectAll();
+ 
+@@ -165,6 +166,11 @@ private:
+ 
+         // The ca certs, in order
+         STACK_OF(X509) *caCerts;
++
++        // Legacy TLS compatibility (ADR 0001 item A2, #316): this server's
++        // switch, for its streaming connection and its mission-package
++        // transfers. false: the crypto floor's TLS 1.2 suites.
++        bool legacyTls;
+         
+         SSLConfiguration(const uint8_t *clientCert,
+                 size_t clientCertLen,
+diff --git a/core/impl/urlrequestmanager.cpp b/core/impl/urlrequestmanager.cpp
+--- a/core/impl/urlrequestmanager.cpp
++++ b/core/impl/urlrequestmanager.cpp
+@@ -870,6 +870,13 @@ CURLcode URLRequestManager::IOContext::sslCtxSetup(CURL *curl, void *vsslctx)
+     // macTAK crypto floor (ADR 0001, #315)
+     if (!InternalUtils::applyTlsFloor(sslCtx))
+         return CURLE_SSL_CONNECT_ERROR;
++    if (request->legacyTls) {
++        if (SSL_CTX_set_cipher_list(sslCtx,
++                InternalUtils::LEGACY_TLS12_CIPHERS) != 1)
++            return CURLE_SSL_CONNECT_ERROR;
++        InternalUtils::logprintf(owner->logger, CommoLogger::LEVEL_WARNING,
++                "URL request %s: legacy TLS compatibility, ATAK 5.5's %s cipher list", request->url.c_str(), InternalUtils::LEGACY_TLS12_CIPHERS);
++    }
+ 
+     if (request->caCerts) {
+         X509_STORE *store = X509_STORE_new();
+@@ -906,7 +913,8 @@ URLRequest::URLRequest(URLRequestType type, const std::string &url,
+                            localFileName(localFileName),
+                            isSSL(useSSL),
+                            verifyHost(verifyHost),
+-                           caCerts(NULL)
++                           caCerts(NULL),
++                           legacyTls(false)
+ {
+     if (useSSL && caCert) {
+         try {
+@@ -933,7 +941,8 @@ URLRequest::URLRequest(URLRequestType type, const std::string &url,
+                            localFileName(localFileName),
+                            isSSL(useSSL),
+                            verifyHost(verifyHost),
+-                           caCerts(NULL)
++                           caCerts(NULL),
++                           legacyTls(false)
+ {
+     if (isSSL && caCerts)
+         this->caCerts = X509_chain_up_ref(caCerts);
+diff --git a/core/impl/urlrequestmanager.h b/core/impl/urlrequestmanager.h
+--- a/core/impl/urlrequestmanager.h
++++ b/core/impl/urlrequestmanager.h
+@@ -79,6 +79,11 @@ struct URLRequest
+     // Not used and NULL for non-ssl
+     STACK_OF(X509) *caCerts;
+ 
++    // Legacy TLS compatibility (ADR 0001 item A2, #316): the server's
++    // switch. false: the crypto floor's TLS 1.2 suites; true: ATAK 5.5's
++    // (OpenSSL's DEFAULT). Not used for non-ssl.
++    bool legacyTls;
++
+     // SSL parsed from given certs.  Can be NULL/0 and SSL
+     // will just allow all certs.
+     URLRequest(URLRequestType type, const std::string &url,
+diff --git a/core/include/commo.h b/core/include/commo.h
+--- a/core/include/commo.h
++++ b/core/include/commo.h
+@@ -909,6 +909,30 @@ public:
+             const char *username, const char *password,
+             CommoResult *errCode = NULL);
+ 
++    /**
++     * macTAK (ADR 0001 item A2): as above, with the server's legacy TLS
++     * compatibility switch. legacyTls true lets this server's TLS 1.2
++     * connections use ATAK 5.5's cipher lists (OpenSSL's DEFAULT for
++     * streaming, DEFAULT:!ECDH for mission-package transfers) instead of
++     * the crypto floor's forward-secret AEAD suites; commo logs each use.
++     * Ignored for TRANSPORT_TCP; QUIC is TLS 1.3 only, so there it applies
++     * to that server's transfers alone. The overload above is this one
++     * with legacyTls false; it keeps its signature so code built against
++     * 5.5's header still links.
++     */
++    StreamingNetInterface *addStreamingInterface(
++            netinterfaceenums::StreamingTransport transport,
++            const char *hostname, int port,
++            const CoTMessageType *types,
++            size_t nTypes,
++            const uint8_t *clientCert, size_t clientCertLen,
++            const uint8_t *caCert, size_t caCertLen,
++            const char *certPassword,
++            const char *caCertPassword,
++            const char *username, const char *password,
++            CommoResult *errCode,
++            bool legacyTls);
++
+     /**
+      * Remove a previously added streaming interface. 
+      * The iface can be removed regardless of if it is in the up or down state.
+@@ -1226,6 +1250,30 @@ public:
+                                int keyLen,
+                                const char *clientVersionInfo);
+ 
++    /**
++     * macTAK (ADR 0001 item A2): as above, with the server's legacy TLS
++     * compatibility switch. legacyTls true lets this enrollment's https
++     * requests use ATAK 5.5's TLS 1.2 cipher list (OpenSSL's DEFAULT)
++     * instead of the crypto floor's forward-secret AEAD suites; commo
++     * logs each use. The overload above is this one with legacyTls false.
++     */
++    CommoResult enrollmentInit(int *enrollmentId,
++                               const char *host,
++                               int port,
++                               bool verifyHost,
++                               const char *user,
++                               const char *password,
++                               bool useTokenAuth,
++                               const uint8_t *caCert,
++                               size_t caCertLen,
++                               const char *caCertPassword,
++                               const char *clientCertPassword,
++                               const char *enrolledTrustPassword,
++                               const char *keyPassword,
++                               int keyLen,
++                               const char *clientVersionInfo,
++                               bool legacyTls);
++
+     /**
+      * Commences an enrollment operation previously initialized 
+      * via a call to enrollmentInit().
+diff --git a/jni/com/atakmap/commoncommo/Commo.java b/jni/com/atakmap/commoncommo/Commo.java
+--- a/jni/com/atakmap/commoncommo/Commo.java
++++ b/jni/com/atakmap/commoncommo/Commo.java
+@@ -1321,6 +1321,26 @@ public class Commo {
+             byte[] caCert, String certPassword, 
+             String caCertPassword,
+             String username, String password) throws CommoException
++    {
++        return addStreamingInterface(transport, hostname, port, types,
++                                     clientCert, caCert, certPassword,
++                                     caCertPassword, username, password,
++                                     false);
++    }
++
++    /**
++     * macTAK (ADR 0001 item A2): as above, with the server's legacy TLS
++     * compatibility switch. legacyTls true lets this server's TLS 1.2
++     * connections use ATAK 5.5's cipher lists instead of the crypto
++     * floor's forward-secret AEAD suites; commo logs each use.
++     */
++    public StreamingNetInterface addStreamingInterface(
++            StreamingTransport transport, String hostname,
++            int port, CoTMessageType[] types, byte[] clientCert,
++            byte[] caCert, String certPassword, 
++            String caCertPassword,
++            String username, String password,
++            boolean legacyTls) throws CommoException
+     {
+         int[] typeInts = new int[types.length];
+         int i = 0;
+@@ -1340,7 +1360,8 @@ public class Commo {
+                                  caCert != null ? caCert.length : 0,
+                                  certPassword,
+                                  caCertPassword,
+-                                 username, password);
++                                 username, password,
++                                 legacyTls);
+         if (ret == null)
+             // Should've thrown in native so should never see this
+             throw new CommoException("Unknown error");
+@@ -1801,6 +1822,30 @@ public class Commo {
+                               String keyPassword,
+                               int keyLength,
+                               String clientVersionInfo) throws CommoException
++    {
++        return enrollmentInit(host, port, verifyHost, user, password,
++                              useTokenAuth, caCert, caCertPassword,
++                              clientCertPassword, enrolledTrustPassword,
++                              keyPassword, keyLength, clientVersionInfo,
++                              false);
++    }
++
++    /**
++     * macTAK (ADR 0001 item A2): as above, with the server's legacy TLS
++     * compatibility switch. legacyTls true lets this enrollment's https
++     * requests use ATAK 5.5's TLS 1.2 cipher list instead of the crypto
++     * floor's forward-secret AEAD suites; commo logs each use.
++     */
++    public int enrollmentInit(String host, int port, boolean verifyHost,
++                              String user, String password,
++                              boolean useTokenAuth,
++                              byte[] caCert, String caCertPassword,
++                              String clientCertPassword,
++                              String enrolledTrustPassword,
++                              String keyPassword,
++                              int keyLength,
++                              String clientVersionInfo,
++                              boolean legacyTls) throws CommoException
+     {
+         return enrollmentInitNative(nativePtr, host, port, verifyHost,
+                                     user, password,
+@@ -1812,7 +1857,8 @@ public class Commo {
+                                     enrolledTrustPassword,
+                                     keyPassword,
+                                     keyLength,
+-                                    clientVersionInfo);
++                                    clientVersionInfo,
++                                    legacyTls);
+     }
+     
+     
+@@ -2569,7 +2615,8 @@ public class Commo {
+                                    byte[] caCert, int caCertLen,
+                                    String certPassword,
+                                    String caCertPassword,
+-                                   String username, String password)
++                                   String username, String password,
++                                   boolean legacyTls)
+                                    throws CommoException;
+     static native boolean removeStreamingNative(long nativePtr,
+                                              long ifaceNativePtr);
+@@ -2627,7 +2674,8 @@ public class Commo {
+                                          String enrolledTrustPassword,
+                                          String keyPassword,
+                                          int keyLength,
+-                                         String clientVersionInfo)
++                                         String clientVersionInfo,
++                                         boolean legacyTls)
+                                          throws CommoException;
+     static native boolean enrollmentStartNative(long nativePtr,
+                                          int id);
+diff --git a/jni/native/jcommo.cpp b/jni/native/jcommo.cpp
+--- a/jni/native/jcommo.cpp
++++ b/jni/native/jcommo.cpp
+@@ -3071,7 +3071,8 @@ Java_com_atakmap_commoncommo_Commo_addStreamingNative
+      jbyteArray jcaCert, jint caCertLen,
+      jstring jcertPassword,
+      jstring jcaCertPassword,
+-     jstring juser, jstring jpassword)
++     jstring juser, jstring jpassword,
++     jboolean jlegacyTls)
+ {
+     CommoJNI *c = JLONG_TO_PTR(CommoJNI, nativePtr);
+     jbyte *clientCert = NULL;
+@@ -3147,7 +3148,8 @@ Java_com_atakmap_commoncommo_Commo_addStreamingNative
+                 caCertPassword,
+                 user,
+                 password,
+-                &resultCode);
++                &resultCode,
++                jlegacyTls == JNI_TRUE);
+     
+     env->ReleaseStringUTFChars(jhostname, hostname);
+     delete[] types;
+@@ -3513,7 +3515,8 @@ JNIEXPORT jint JNICALL Java_com_atakmap_commoncommo_Commo_enrollmentInitNative
+    jstring juser, jstring jpassword, jboolean juseTokenAuth,
+    jbyteArray jcaCert, jint caCertLen, jstring jcaCertPassword,
+    jstring jclientCertPassword, jstring jenrolledTrustPassword,
+-   jstring jkeyPassword, jint keyLen, jstring jclientVersionInfo)
++   jstring jkeyPassword, jint keyLen, jstring jclientVersionInfo,
++   jboolean jlegacyTls)
+ {
+     CommoJNI *c = JLONG_TO_PTR(CommoJNI, nativePtr);
+ 
+@@ -3588,7 +3591,8 @@ JNIEXPORT jint JNICALL Java_com_atakmap_commoncommo_Commo_enrollmentInitNative
+                                       enrolledTrustPassword,
+                                       keyPassword,
+                                       keyLen,
+-                                      clientVersionInfo);
++                                      clientVersionInfo,
++                                      jlegacyTls == JNI_TRUE);
+ 
+     switch (result) {
+     case COMMO_SUCCESS:

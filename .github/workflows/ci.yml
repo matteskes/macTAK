@@ -991,16 +991,23 @@ jobs:
         # javacs itself at launch (atak-headless), so HeadlessCLI.java and the
         # --datapackage precedence block compiled on contributor machines
         # alone. Same contract, still no natives: the commo API classes are
-        # javac'd from this checkout (exactly the sources build-commo.sh
-        # seeds jcommoncommo.jar with), then test/compile-gate.sh runs the
+        # javac'd from this checkout with dev/g1/patches/commo applied, as
+        # build-commo.sh applies them (0012 adds the legacyTls overloads
+        # HeadlessCLI calls), from exactly the sources build-commo.sh seeds
+        # jcommoncommo.jar with. Then test/compile-gate.sh runs the
         # launcher's own compile line (JDK 21, -Xlint:all -Werror, the same
         # kernel-jar classpath).
         if: needs.changes.outputs.changed == 'true'
         run: |
           set -euo pipefail
+          commo_src="$RUNNER_TEMP/commoncommo"
+          rsync -a --exclude .git src/commoncommo/ "$commo_src/"
+          for p in dev/g1/patches/commo/*.patch; do
+            patch --forward --silent --fuzz=0 -p1 -d "$commo_src" < "$p"
+          done
           commo_api="$RUNNER_TEMP/commo-api-classes"
           mkdir -p "$commo_api"
-          find src/commoncommo/jni/com/atakmap/commoncommo -maxdepth 1 \
+          find "$commo_src/jni/com/atakmap/commoncommo" -maxdepth 1 \
             -name '*.java' ! -name 'InternalNativeInitializer.java' \
             > "$RUNNER_TEMP/commo-api-srcs.txt"
           javac -d "$commo_api" @"$RUNNER_TEMP/commo-api-srcs.txt"

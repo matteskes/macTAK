@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
 #
-# Crypto floor canary, ADR 0001 items A1 and A3 (#315): commo's streaming
-# TLS client must refuse a server that only speaks TLS 1.1, and must reach a
-# TLS 1.3 server whatever single group it offers: the hybrid post-quantum
-# groups (X25519MLKEM768, SecP384r1MLKEM1024), the classical ones ATAK 5.5
-# and Java TAK Servers use (X25519, P-256, P-384), and FFDHE. A TLS 1.2
-# server with ECDHE must still connect.
+# Crypto floor canary, ADR 0001 items A1, A2 and A3 (#315, #316): commo's
+# streaming TLS client must refuse a server that only speaks TLS 1.1, and
+# must reach a TLS 1.3 server whatever single group it offers: the hybrid
+# post-quantum groups (X25519MLKEM768, SecP384r1MLKEM1024), the classical
+# ones ATAK 5.5 and Java TAK Servers use (X25519, P-256, P-384), and FFDHE.
 #
-# Each leg is openssl@3's s_server limited to one protocol version or one
-# group. When a server offers a single group, a successful handshake proves
-# that group was negotiated. Before patches/commo/0011, commo used OpenSSL's
-# default groups, which leave out SecP384r1MLKEM1024, so that leg failed.
+# TLS 1.2 (A2): a server with a forward-secret AEAD suite (ECDHE or DHE,
+# with AES-GCM or ChaCha20-Poly1305) connects; one with only static RSA
+# key exchange or only CBC with SHA-1 is refused, and commo's log points at
+# the server's legacy TLS compatibility switch. With the switch on
+# (atak-headless --legacy-tls) the same servers connect and the log says
+# so, and TLS 1.3 servers connect either way.
+#
+# Each leg is openssl@3's s_server limited to one protocol version, one
+# cipher suite or one group. When a server offers a single suite or group, a
+# successful handshake proves it was negotiated. Before patches/commo/0011,
+# commo used OpenSSL's default groups, which leave out SecP384r1MLKEM1024,
+# so that leg failed. Before 0012, commo used OpenSSL's DEFAULT TLS 1.2
+# list, so the static RSA and CBC-SHA1 servers connected.
 #
 # Needs the staged engine + comms stack (build-native.sh + build-commo.sh),
 # JDK 21 (atak-headless finds it), python3, and Homebrew's openssl@3 (macOS's
@@ -63,19 +71,23 @@ leaf client "extendedKeyUsage=clientAuth"
 # --- one leg: an s_server with ARGS, connect, capture the client's log -----
 rc=0
 port="$BASE_PORT"
-run_leg() {   # run_leg NAME EXPECT(accept|refuse) S_SERVER_ARGS...
-  local name="$1" expect="$2" log="$WORK/$1.client.log" ok=1
-  shift 2
+LEGACY_USED='connected with legacy TLS compatibility'
+LEGACY_HINT='legacy TLS compatibility switch reaches it'
+run_leg() {   # run_leg NAME EXPECT(accept|refuse) CLIENT(floor|legacy) S_SERVER_ARGS...
+  local name="$1" expect="$2" client="$3" log="$WORK/$1.$3.client.log" ok=1
+  local -a flags=()
+  shift 3
+  if [[ "$client" == legacy ]]; then flags=(--legacy-tls); fi
   # -www: s_server answers on its own and ignores stdin, so it stays up in
   # the background.
   "$OPENSSL" s_server -www -accept "$port" -cert "$WORK/server.crt" \
-    -key "$WORK/server.key" "$@" > "$WORK/$name.server.log" 2>&1 &
+    -key "$WORK/server.key" "$@" > "$WORK/$name.$client.server.log" 2>&1 &
   SERVER_PID=$!
   sleep 1
   MACTAK_CERT_PASS="$PASS" MACTAK_CA_PASS="$PASS" \
     "$CLI" --connect "127.0.0.1:$port" --cert "$WORK/client.p12" \
     --ca "$WORK/truststore.p12" --uid "tls-floor-$name" --callsign "FLOOR-$name" \
-    --duration "$DURATION" > "$log" 2>&1 || true
+    --duration "$DURATION" ${flags[@]+"${flags[@]}"} > "$log" 2>&1 || true
   kill "$SERVER_PID" 2>/dev/null || true
   wait "$SERVER_PID" 2>/dev/null || true
   SERVER_PID=""
@@ -87,27 +99,47 @@ run_leg() {   # run_leg NAME EXPECT(accept|refuse) S_SERVER_ARGS...
     grep -q '^headless: iface-error' "$log" || ok=0
     if grep -q '^headless: iface-up' "$log"; then ok=0; fi
   fi
+  # A TLS 1.2 connection with the switch on says so; TLS 1.3 needs no
+  # switch, and a refused TLS 1.2 server's error names it.
+  case "$client/$expect/$name" in
+    legacy/accept/tls12-*) grep -qF "$LEGACY_USED" "$log" || ok=0 ;;
+    legacy/*)              if grep -qF "$LEGACY_USED" "$log"; then ok=0; fi ;;
+    floor/refuse/tls12-*)  grep -qF "$LEGACY_HINT" "$log" || ok=0 ;;
+  esac
   if [[ "$ok" == 1 ]]; then
-    echo "[tls-floor] ok   $name: $expect"
+    echo "[tls-floor] ok   $name: $expect ($client)"
   else
-    echo "[tls-floor] FAIL $name: expected $expect"; rc=1
+    echo "[tls-floor] FAIL $name: expected $expect ($client)"; rc=1
   fi
-  grep -E '^headless: (iface|connecting)|commo\[ERROR\]' "$log" | sed 's/^/    /' || true
+  # patches/commo/0001's [commo-diag] lines are warnings too: leave them out
+  grep -E '^headless: (iface|connecting)|commo\[(ERROR|WARNING)\]' "$log" \
+    | grep -vF '[commo-diag]' | sed 's/^/    /' || true
 }
 
 # A1: below the floor. OpenSSL 3.5 serves TLS 1.1 only at security level 0.
-run_leg tls11-only          refuse -tls1_1 -cipher 'DEFAULT:@SECLEVEL=0'
-run_leg tls12-ecdhe         accept -tls1_2 -groups secp256r1
+run_leg tls11-only          refuse floor  -tls1_1 -cipher 'DEFAULT:@SECLEVEL=0'
+# A2: one TLS 1.2 suite per server. Forward-secret AEAD connects...
+run_leg tls12-ecdhe-gcm     accept floor  -tls1_2 -cipher ECDHE-RSA-AES128-GCM-SHA256 -groups secp256r1
+run_leg tls12-ecdhe-chacha  accept floor  -tls1_2 -cipher ECDHE-RSA-CHACHA20-POLY1305
+run_leg tls12-dhe-gcm       accept floor  -tls1_2 -cipher DHE-RSA-AES256-GCM-SHA384
+# ...static RSA key exchange and CBC-SHA1 don't, unless the switch is on.
+run_leg tls12-static-rsa    refuse floor  -tls1_2 -cipher AES128-GCM-SHA256
+run_leg tls12-cbc-sha1      refuse floor  -tls1_2 -cipher ECDHE-RSA-AES128-SHA
+run_leg tls12-static-rsa    accept legacy -tls1_2 -cipher AES128-GCM-SHA256
+run_leg tls12-cbc-sha1      accept legacy -tls1_2 -cipher ECDHE-RSA-AES128-SHA
 # A3: one TLS 1.3 group per server.
-run_leg x25519mlkem768      accept -tls1_3 -groups X25519MLKEM768
-run_leg secp384r1mlkem1024  accept -tls1_3 -groups SecP384r1MLKEM1024
-run_leg x25519              accept -tls1_3 -groups X25519
-run_leg p256                accept -tls1_3 -groups secp256r1
-run_leg p384                accept -tls1_3 -groups secp384r1
-run_leg ffdhe2048           accept -tls1_3 -groups ffdhe2048
+run_leg x25519mlkem768      accept floor  -tls1_3 -groups X25519MLKEM768
+run_leg secp384r1mlkem1024  accept floor  -tls1_3 -groups SecP384r1MLKEM1024
+run_leg x25519              accept floor  -tls1_3 -groups X25519
+run_leg p256                accept floor  -tls1_3 -groups secp256r1
+run_leg p384                accept floor  -tls1_3 -groups secp384r1
+run_leg ffdhe2048           accept floor  -tls1_3 -groups ffdhe2048
+# The switch leaves TLS 1.3 as it is.
+run_leg x25519mlkem768      accept legacy -tls1_3 -groups X25519MLKEM768
+run_leg secp384r1mlkem1024  accept legacy -tls1_3 -groups SecP384r1MLKEM1024
 
 if [[ "$rc" == 0 ]]; then
-  echo "[tls-floor] PASS: TLS 1.1 refused; every TLS 1.3 group reached, hybrid post-quantum included"
+  echo "[tls-floor] PASS: TLS 1.1 refused; TLS 1.2 forward-secret AEAD only, older suites behind the legacy switch; every TLS 1.3 group reached, hybrid post-quantum included"
 else
   echo "[tls-floor] FAIL"
 fi

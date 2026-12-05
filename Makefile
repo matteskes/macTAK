@@ -154,8 +154,10 @@ test-roundtrip:
 test-tls:
 	@bash dev/g1/headless/test/tls-purpose.sh
 
-# G1.34, ADR 0001 (#315): commo's TLS floor (patches/commo/0011). Needs
-# Homebrew's openssl@3 for s_server: LibreSSL has no ML-KEM.
+# G1.34 and G1.35, ADR 0001 (#315, #316): commo's TLS floor
+# (patches/commo/0011) and TLS 1.2 suites with the legacy TLS compatibility
+# switch (0012). Needs Homebrew's openssl@3 for s_server: LibreSSL has no
+# ML-KEM.
 test-tls-floor:
 	@bash dev/g1/headless/test/tls-floor.sh
 

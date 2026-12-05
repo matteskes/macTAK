@@ -368,6 +368,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   round-trip job) refuses a TLS 1.1-only server and reaches a TLS 1.3
   server offering any single group; its SecP384r1MLKEM1024 leg failed
   before the patch. Traps in `dev/g1/NOTES.md` §G1.34.
+- Crypto floor b1 (ADR 0001, part of #316; G1.35): commo's TLS 1.2 suites
+  are forward-secret AEAD only (ECDHE with AES-GCM or ChaCha20-Poly1305,
+  DHE-RSA with AES-GCM) on every TLS context, in
+  `patches/commo/0012-crypto-floor-suites-legacy-tls.patch`. This replaces
+  5.5's OpenSSL `DEFAULT` on the streaming connection and enrollment, and
+  its `DEFAULT:!ECDH` on mission-package transfers. A server that only
+  offers static RSA or CBC suites is refused, and commo's log names its
+  legacy TLS compatibility switch. That switch is a new overload of
+  commo's `addStreamingInterface` and `enrollmentInit` (C++ and Java)
+  ending in `legacyTls`; the old signatures are kept, so code built
+  against 5.5's header still links. It brings back 5.5's lists for that
+  server's TLS 1.2 connections and transfers only, and commo logs each
+  connection that uses it. TLS 1.3 is unchanged either way. `atak-headless
+  --legacy-tls` sets it. `make test-tls-floor` gains eight legs and `make
+  test-commo-https` three. The static RSA and CBC-SHA1 servers they refuse
+  connected before the patch. The app's setting comes in b2.
 
 ## [0.4.0] - 2026-11-26 — G3: the core client, and G2's gate closed
 

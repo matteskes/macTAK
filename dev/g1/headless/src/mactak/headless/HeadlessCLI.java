@@ -30,7 +30,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * or, with {@code --cert} + {@code --ca} (PKCS#12, the two files in an ATAK
  * data package; passwords from {@code MACTAK_CERT_PASS} /
  * {@code MACTAK_CA_PASS}), SSL with a client certificate (OpenTAKServer
- * 8089). Announces presence on a
+ * 8089); {@code --legacy-tls} turns on that server's legacy TLS
+ * compatibility (ADR 0001 item A2: ATAK 5.5's TLS 1.2 cipher lists instead
+ * of the crypto floor's). Announces presence on a
  * short heartbeat once the interface comes up (the server only registers a
  * client after its first message — and commo only makes the interface
  * sendable after the interfaceUp listeners return, so sends never happen
@@ -133,6 +135,8 @@ public final class HeadlessCLI {
                 "                     [--duration SECONDS] [--send-marker LAT LON] [--db PATH]\n" +
                 "                     [--cert CLIENT.p12 --ca TRUSTSTORE.p12]   (SSL; passwords via\n" +
                 "                      MACTAK_CERT_PASS / MACTAK_CA_PASS, default 'atakatak')\n" +
+                "                     [--legacy-tls]   (SSL: ATAK 5.5's TLS 1.2 cipher lists,\n" +
+                "                      below the crypto floor; ADR 0001)\n" +
                 "       atak-headless --datapackage FILE   (an ATAK data package: host:port\n" +
                 "                      from preference.pref's cot_streams, callsign, and the\n" +
                 "                      PKCS#12 pair extracted to a temp dir; --connect /\n" +
@@ -165,6 +169,7 @@ public final class HeadlessCLI {
                callsign = null, markerLat = null, markerLon = null, dbPath = null,
                certPath = null, caPath = null, dpPath = null;
         int port = -1, duration = 15;
+        boolean legacyTls = false;
 
         for (int i = 0; i < args.length; i++) {
             String a = args[i];
@@ -209,6 +214,7 @@ public final class HeadlessCLI {
                 case "--datapackage":
                                     if (i + 1 >= args.length) usage(2);
                                     dpPath = args[++i]; break;
+                case "--legacy-tls": legacyTls = true; break;
                 default: usage(2);
             }
         }
@@ -322,6 +328,7 @@ public final class HeadlessCLI {
 
             System.out.println("headless: connecting " + host + ":" + port
                     + (certPath == null ? "" : " ssl cert=" + new File(certPath).getName())
+                    + (legacyTls ? " legacy-tls" : "")
                     + " uid=" + uid + " callsign=" + callsign);
             // A client cert switches commo's streaming interface to SSL. Data-package
             // PKCS#12 is RC2-40: OpenSSL 3 needs its legacy provider (NativeSsl shim).
@@ -338,7 +345,7 @@ public final class HeadlessCLI {
                     clientCert, caCert,
                     clientCert == null ? null : certPass,
                     caCert == null ? null : caPass,
-                    null, null);
+                    null, null, legacyTls);
 
             long deadline = System.currentTimeMillis() + duration * 1000L;
 
