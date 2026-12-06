@@ -205,6 +205,8 @@ open class ImportResolver: @unchecked Sendable {
     }
     public func removeFileSortedListener(_ l: any FileSortedListener) { withLock { Self.remove(l, from: &fileSortedListeners) } }
     public func removeFileImportedListener(_ l: any ImportListener) { withLock { Self.remove(l, from: &importListeners) } }
+    /// getMatchListeners.
+    public var matchListenerList: [any MatchListener] { withLock { matchListeners } }
     public func hasFileImportedListener(_ l: any ImportListener) -> Bool {
         withLock { importListeners.contains { $0 === l } }
     }

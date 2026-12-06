@@ -140,6 +140,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 5.5's import resolvers, under the ATAK directory (G4.1b); nil
     /// without one.
     private(set) var importResolvers: ImportResolvers?
+    /// The data package watcher on tools/datapackage (G4.5b); nil without
+    /// an ATAK directory or a file store.
+    private(set) var missionPackages: MissionPackageFileIO?
     /// The import notices (G4.1c).
     let notices = ImportNotices()
     /// The Import Manager (G4.1c).
@@ -160,7 +163,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if exitScript != nil { mesh.setEnabled(false) }
         self.mesh = mesh
         let details = SelfDetails(settings: settings, uid: DeviceUID.resolve(suite: suite))
-        me = SelfReporter(settings: settings, details: details, locator: LocationService())
+        let me = SelfReporter(settings: settings, details: details, locator: LocationService())
+        self.me = me
         units = UnitPreferences(settings: settings, geoid: UnitPreferences.bundledGeoid(),
                                 magnetic: UnitPreferences.bundledMagneticModel())
         geocoders = GeocoderRegistry(settings: settings)
@@ -190,7 +194,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let atakdata = try? ImportFilesTask.appDirectory(suite: suite)
             // CotCallback deletes the .cot files it imports from there (G4.5a)
             resolvers.atakdata = atakdata
+            // MissionPackageFileIO's watcher on tools/datapackage (G4.5b)
+            let packages = (try? FileInfoStore.appStore(suite: suite)).map { files in
+                resolvers.missionPackageFiles = files
+                return MissionPackageFileIO(env: MissionPackageEnvironment(atakRoot: atakDir, resolvers: resolvers,
+                                                                           files: files),
+                                            registry: resolvers.registry) { [me] in
+                    let callsign = { MainActor.assumeIsolated { me.details.callsign } }
+                    return Thread.isMainThread ? callsign() : DispatchQueue.main.sync(execute: callsign)
+                }
+            }
+            missionPackages = packages
             overlays.onScanned = {
+                packages?.enableFileWatching()
                 guard let atakdata else { return }
                 Task.detached(priority: .utility) { _ = ImportFilesTask(resolvers: resolvers).run(atakdata) }
             }
@@ -269,6 +285,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let connections = connections
         remoteHTTP?.takServer = { host in await MainActor.run { connections.connectedServerTLS(host: host) } }
         connections.onRemoteResource = { [weak networkResources] event in networkResources?.receive(event) }
+        // a data package's events and failures (G4.5b), on the main thread as
+        // the map's importers run there
+        if let packages = missionPackages {
+            let items = connections.items
+            packages.env.importCot = { xml in
+                let take = { MainActor.assumeIsolated { items.importPackaged(xml) } }
+                return Thread.isMainThread ? take() : DispatchQueue.main.sync(execute: take)
+            }
+            packages.env.hasMapItem = { uid in
+                let find = { MainActor.assumeIsolated { items.hasItem(uid) } }
+                return Thread.isMainThread ? find() : DispatchQueue.main.sync(execute: find)
+            }
+            packages.toast = { [networkUI] text in Task { @MainActor in networkUI.toast(text) } }
+            packages.alert = { title, message in
+                Task { @MainActor in
+                    let alert = NSAlert()
+                    alert.messageText = title
+                    alert.informativeText = message
+                    alert.runModal()
+                }
+            }
+        }
         // IMPORT_COT (G4.5a): an imported .cot file's event, as if received
         importResolvers?.importCot = { [weak connections] xml in
             Task { @MainActor in connections?.importCot(xml) }

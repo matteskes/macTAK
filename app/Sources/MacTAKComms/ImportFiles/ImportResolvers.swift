@@ -77,6 +77,13 @@ public final class ImportResolvers: @unchecked Sendable {
     /// The app's atakdata directory, whose .cot files CotCallback deletes
     /// once imported.
     public var atakdata: URL?
+    /// The data package watcher's file store (G4.5b), from which
+    /// MissionPackageCallback drops a package it overwrites.
+    public var missionPackageFiles: FileInfoStore?
+
+    /// 5.5's FileSystemUtils.TOOL_DATA_DIRECTORY + "/" +
+    /// R.string.mission_package_folder.
+    public static let missionPackageDirectory = "tools/datapackage"
 
     /// 5.5's FileSystemUtils.DTED_DIRECTORY.
     public static let dtedDirectory = "DTED"
@@ -96,6 +103,10 @@ public final class ImportResolvers: @unchecked Sendable {
         registry.register(ImportDTEDZResolver.self, .init(beginImport: [dtedz], fileSorted: [dtedz]))
         let cot = CotCallback(atakdata: { [weak self] in self?.atakdata }) { [weak self] xml in self?.importCot?(xml) }
         registry.register(ImportCotResolver.self, .init(beginImport: [cot]))
+        let missionPackage = MissionPackageCallback(kernelSorters: { [weak self] in self?.kernelSorters() ?? [] },
+                                                    cleanup: { [weak self] in self?.cleanup($0) },
+                                                    files: { [weak self] in self?.missionPackageFiles })
+        registry.register(ImportMissionPackageResolver.self, .init(match: [missionPackage], beginImport: [missionPackage]))
     }
 
     /// GetKernelSorters: the ported resolvers in 5.5's order, initialised.
@@ -104,6 +115,7 @@ public final class ImportResolvers: @unchecked Sendable {
     public func kernelSorters(kmzStrict: Bool = false) -> [ImportResolver] {
         let overlays = atakDir.appendingPathComponent(SpatialDbContentSource.overlaysDirectory, isDirectory: true)
         let dted = atakDir.appendingPathComponent(Self.dtedDirectory, isDirectory: true)
+        let missionPackages = atakDir.appendingPathComponent(Self.missionPackageDirectory, isDirectory: true)
         var sorters: [ImportResolver] = [
             ImportKMLResolver(displayName: "KML File", destinationDir: overlays),
             // 5.5's destination is FileSystemUtils.getRoot(); its file stays where it is
@@ -126,6 +138,8 @@ public final class ImportResolvers: @unchecked Sendable {
                               featureContentParses: featureContentParses),
             ImportSHPResolver(displayName: "Shapefile", destinationDir: overlays),
             ImportSHPZResolver(displayName: "Zipped Shapefile", destinationDir: overlays),
+            ImportMissionV1PackageResolver(destinationDir: missionPackages, displayName: "Data Package", strict: true),
+            ImportMissionV2PackageResolver(destinationDir: missionPackages, displayName: "Data Package", strict: true),
         ]
         lock.lock()
         sorters += dynamic
@@ -133,6 +147,8 @@ public final class ImportResolvers: @unchecked Sendable {
         sorters += [
             ImportKMZResolver(displayName: "KMZ File", destinationDir: overlays, strict: kmzStrict,
                               ogrDriverName: ogrDriverName),
+            // finally if its a zip (but has no manifest) lets create a Mission Package out of it
+            ImportMissionV1PackageResolver(destinationDir: missionPackages, displayName: "Data Package", strict: false),
         ]
         sorters.forEach(initImportResolver)
         return sorters

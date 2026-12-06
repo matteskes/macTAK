@@ -305,12 +305,18 @@ behind the facade. Gate: a pixel gate.
   received. Gate: a file's marker on the map (CI).
 - **b `g4/mission-package-import`.** `ImportMissionPackageResolver` (v1
   with no manifest, v2 with `MANIFEST/manifest.xml`) and 5.5's
-  extractor; each entry goes through the resolvers. G3.2b's
-  `DataPackage.swift` becomes the handler for prefs and certificates
-  inside a package. Gate: the fixture package's contents all land.
+  extractor; each entry goes through the resolvers. Gate: the fixture
+  package's contents all land. Changed by what 5.5 does (owner,
+  2026-12-05; §G4.5b as built):
+  - the Data Packages list (`MissionPackageMapOverlay`) moves to c, with
+    the tool that builds packages;
+  - prefs and certificates inside a package move to G4.7c: 5.5 handles
+    them with `ImportPrefResolver` and `ImportCertResolver`, and G3.2b's
+    `DataPackage.swift` becomes their handler there.
 - **c `g4/mission-package-export`.** 5.5's data-package export of
-  chosen items and files, with a manifest. Gate: export → import round
-  trip in CI.
+  chosen items and files, with a manifest, and the Data Packages list
+  (`MissionPackageMapOverlay`) of the packages imported and built.
+  Gate: export → import round trip in CI.
 
 #### G4.6, user icon sets
 
@@ -347,7 +353,9 @@ Each resolver is ported with its matching rules and destination, in
   - `ImportAlternateContactResolver` (contact CSV);
   - `ImportSQLiteResolver` for ATAK's own databases;
   - `ImportJSONPrefResolver`, `ImportPrefResolver` and
-    `ImportCertResolver`, sharing G3.2b's handling;
+    `ImportCertResolver`, sharing G3.2b's handling, which `DataPackage.swift`
+    becomes; they also take the prefs and certificates inside a data
+    package (G4.5b);
   - `ImportSupportInfoResolver`.
   - Gate: a test per resolver.
 - **d `g4/apk-infz`.** `ImportAPKResolver` and `ImportINFZResolver`
@@ -402,6 +410,9 @@ real file of each:
   PR.
 - **CoT:** `cot-marker.cot`, a marker event written by hand, in G4.5a's
   PR.
+- **Data packages:** `mission-package.zip` (a v2 package with a
+  manifest) and `plain-package.zip` (a zip without one), written by
+  `mission-package/make-mission-package.sh`, in G4.5b's PR.
 
 The exit's fixture set (§The exit, a) reuses these.
 
@@ -1801,6 +1812,95 @@ takkernel's `SecureDelete`.
   file's marker".
 - `ImportResolverTests` now counts 19 sorters; `FalconViewResolverTests`
   has DRW after CoT.
+
+## G4.5b as built (`g4/mission-package-import`)
+
+5.5's data package import. Read from:
+
+- takkernel `shared`: `ImportMissionPackageResolver`.
+- The app's import pieces: `MissionPackageCallback`, `ImportFilesTask.GetKernelSorters`.
+- The `missionpackage` package: `MissionPackageFileIO`, `MissionPackageReceiver.fileUpdateCallback`, `ExtractMissionPackageTask`, `MissionPackageBaseTask`, `MissionPackageExtractorFactory`, `MissionPackageExtractor`, `PlainZipExtractor`, `MissionPackageEventProcessor2` and its three handlers, and the manifest classes.
+- File sharing: `DirectoryWatcher`, `FileInfoPersistanceHelper`, `FileInfo`.
+- Elsewhere: `MapItemImporter`, `RangeAndBearingImporter`, `AttachmentManager.getFolderPath`, `MissionPackageUtils.getUniqueName`, `FileSystemUtils.isZip`.
+
+**What 5.5 does.**
+
+- **The resolvers.** There are three `ImportMissionPackageResolver`s ("Data Package"; content type "Data Package", MIME `application/zip`; destination `tools/datapackage`):
+  - V1 (`.zip`) and V2 (`.dpk`), strict, after the zipped shapefile resolver;
+  - V1 non-strict, last of all.
+- **Matching.** The registry's `MissionPackageCallback` does it.
+  - A strict resolver needs a zip holding a valid manifest. It is then the only resolver used.
+  - The non-strict one takes any zip that no other resolver in a fresh `GetKernelSorters` list matches.
+- **The sort.** The callback deletes a file already at the destination and adds `IMPORT_COPY`. Then the base class copies the package into `tools/datapackage`.
+  - The file-sorted listeners find no importer for "Data Package"; 5.5 logs that too.
+- **The watcher.** Extraction doesn't come from the resolver. `MissionPackageFileIO` watches `tools/datapackage` for `.zip` and `.dpk` files.
+  - From Android 11, its `DirectoryWatcher` is also an import listener on every resolver, which is how a sorted package reaches it.
+  - The `fileinfodb` store keeps the packages it knows, by name and directory, and a package it knows is left alone. At start it takes in the packages it doesn't know, then purges the rows of files that are gone.
+- **`fileUpdateCallback`.**
+  - A package with a valid manifest is extracted.
+  - Any other zip is extracted only if it sits in `tools/datapackage` itself and the non-strict resolver would take it.
+  - Anything under `transfer/` is ignored.
+- **`ExtractMissionPackageTask`.** It always extracts with import, whatever `onReceiveImport` says.
+  - A failed extraction raises the "Failed to process Data Package" alert. A package that's missing toasts "Failed to extract Data Package: <path>".
+  - Then `ImportDelete` deletes the package. `ImportNoDelete` stores the extracted manifest, logs "Data Package imported from SD card: <path>" and lists the package under Data Packages. `NoImport…` does neither.
+- **Extraction.** A zip without a manifest is first rewritten in place as a package (`PlainZipExtractor`).
+  - Its manifest is named after the zip's whole file name.
+  - Its `.cot` entries must be CoT with a uid, or they are dropped.
+  - Its `MANIFEST/` directory is dropped.
+- **Each content, in order.** An ignored or invalid content, or one whose entry is missing, is skipped. CoT is kept for later. A file goes to the first handler that takes it:
+  - **The attachment handler.** It takes a content with a uid parameter if the map has that item, or if any CoT content has a uid parameter: 5.5 compares the content's uid with itself. The file goes to `attachments/<uid, URL-encoded>/`.
+  - **The shapefile handler.** It takes a `.shp`, which is unzipped with the ignored members that refer to it. A fresh `ImportSHPResolver`, with no listeners, then copies them into `overlays/`. So a package's shapefile isn't imported until the next launch's scan of `overlays/`.
+  - **The catch-all.** The file is unzipped to `tools/datapackage/files/<uid>/`. It is then offered to the resolvers as a copy, hidden when `visible` is "false", and limited to a resolver of its `contentType` if it has one. A file no resolver takes stays where it was unzipped.
+- **The CoT.** The events go to `CotMapComponent.processCotEvent` with "from" MissionPackage.
+  - Only the map's importers take them; chat and Network Resources don't.
+  - A range and bearing line whose end isn't there yet is added and returns DEFERRED. It is offered again after the rest, and its ends are then tied.
+
+**The port**, in `MacTAKComms/MissionPackage/` and `ImportFiles/ImportMissionPackageResolver.swift`:
+
+- the manifest model with a strict reader and 5.5's writer;
+- `FileInfoStore` (the saved table and the transfer log, which keeps 30 rows);
+- the extractors, the handlers and `MissionPackageFileIO` with its task;
+- `ZipFileWriter` (`Import/`), the zip `ZipOutputStream` writes, which G4.5c's export will use too;
+- `MapItems.importPackaged`, which is `processCotEvent` as the archive's restore does it;
+- `MapItems.hasItem`, which is `deepFindUID`.
+
+The app makes the store (`fileinfodb.sqlite` per suite) and the watcher, and starts watching once the overlay store has scanned. It runs the CoT and the map lookups on the main thread.
+
+**Changed from the plan (owner, 2026-12-05):**
+
+- 5.5's Data Packages list (`MissionPackageMapOverlay`) is G4.5c's, with the tool that builds packages. Imported packages are kept and logged, but not listed yet.
+- The prefs and certificates inside a package wait for G4.7c's pref and certificate resolvers. Until then they stay in `files/<uid>/`, as any file no resolver takes does.
+
+**Not as 5.5:**
+
+- **Live watching.** Android's FileObserver hears each write as it closes. Here a dispatch source on the directory wakes a scan, and a new or changed file is handed on once it has been steady for two scans a second apart.
+- **Overwritten packages.** The callback also drops the package it overwrites from the store, which the FileObserver's DELETE event does on Android.
+- **Sort flags.** The callback adds `IMPORT_COPY` through the resolver (`addSortFlag`), because Swift passes the flags by value.
+- **Entry size.** Each entry is capped at 1 GB inflated, as a zipped DTED cell is.
+- **Paths.** A path is sanitized only under `atak/`.
+- **Attachments.** `AttachmentManager.notifyAttachmentChange` has nobody to tell yet.
+- **Not ported yet.**
+  - The transfer table and `DirectoryCleanup` of `incoming/` and `transfer/` come with G5's network transfers.
+  - The `onReceiveAction` intent and 5.5's `ignoreLateCoTEvents` check aren't ported.
+
+**The fixtures:** `mission-package.zip` and `plain-package.zip`, written by `mission-package/make-mission-package.sh`. Entries carry a fixed time, so a second run writes the same bytes.
+
+- The package holds a KML, a marker "PACKAGE MARKER", a shapefile (from `overlay-line.geojson`) with four ignored members, the marker's attachment, and a `.txt` that no resolver takes yet.
+- The plain zip holds a KML and a marker "PLAIN MARKER".
+
+**Gate:**
+
+- **`MissionPackageTests`** (8 tests):
+  - the manifest read as SimpleXML reads it;
+  - `GetXmlAttribute` and `URLEncoder`;
+  - the three resolvers' places and matching;
+  - **the gate test:** the fixture, through the Import Manager's task, lands where 5.5 puts each item. The KML goes into `overlays/` and the store, the marker onto the map, the shapefile set into `overlays/` without an import, the note into `attachments/g4-package-marker/`, and the `.txt` into `files/<uid>/readme/`. The package is kept with its extracted manifest and logged;
+  - a relaunch doesn't extract the package again, a deleted package leaves the store, and a package dropped in by hand is extracted;
+  - `onReceiveDelete` deletes the package;
+  - a plain zip is rewritten as a package and then extracted;
+  - a failed extraction's toast and alert.
+- **A/B:** without `MissionPackageCallback` registered, the zipped-shapefile resolver took the fixture into `overlays/` and nothing was extracted, so the gate test failed.
+- **Other tests:** `ImportResolverTests` now counts 22 sorters and names the non-strict resolver.
 
 ## Traps
 

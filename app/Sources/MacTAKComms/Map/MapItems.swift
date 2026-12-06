@@ -96,6 +96,30 @@ public final class MapItems {
         routes.receive(event, isItem: isMapItem)
     }
 
+    /// CotMapComponent.processCotEvent with "from" MissionPackage (G4.5b): a
+    /// data package's event, taken by the map's importers only, as 5.5's
+    /// MissionPackageExtractor hands it over; chat and Network Resources
+    /// don't hear it. A contact's SA adds a contact with no path. Routes
+    /// and lines are taken as the archive takes its own, so a line whose
+    /// end isn't on the map yet is added and defers: the extractor offers
+    /// those again once everything else is in, and their ends are then
+    /// tied (5.5's RangeAndBearingImporter).
+    public func importPackaged(_ xml: String, at now: Date = Date()) -> ImportResult {
+        guard let event = try? CotEvent.parse(xml, now: now) else { return .failure }
+        if let task = CotDelete.parse(event) {
+            importDelete(task, at: now)
+            return .success
+        }
+        let contact = contacts.receive(event, via: nil, at: now)
+        let marker = markers.receive(event, xml: xml, at: now)
+        if routes.restore(event, isItem: isMapItem, selfUID: selfUID) == .success { return .success }
+        switch rangeBearing.restore(event, isMarker: isMapItem, selfUID: selfUID) {
+        case .success: return .success
+        case .deferred: return .deferred
+        case .failure: return contact || marker ? .success : .failure
+        }
+    }
+
     /// 5.5's CotDeleteImporter: a force delete removes the item the task
     /// names, whatever kind it is; otherwise a marker or contact it names
     /// goes stale now (staleRemoteDisconnects, on by default). 5.5 also
@@ -122,6 +146,11 @@ public final class MapItems {
     /// tied to here: a CoT marker, a contact or this client.
     public func isMapItem(_ uid: String) -> Bool {
         markers[uid] != nil || contacts[uid] != nil || uid == selfUID
+    }
+
+    /// MapGroup.deepFindUID: whether any item here has the uid.
+    public func hasItem(_ uid: String) -> Bool {
+        isMapItem(uid) || routes[uid] != nil || rangeBearing[uid] != nil
     }
 
     /// Removes the contacts and markers whose time is up.

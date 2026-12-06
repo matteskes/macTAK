@@ -134,14 +134,16 @@ final class ImportResolverTests: XCTestCase {
         XCTAssertTrue(sorters.first is ImportKMLResolver, "KML is first in 5.5's list")
         XCTAssertEqual(sorters.filter { $0 === extra }.count, 1, "a dynamically registered one is in once")
         let at = try XCTUnwrap(sorters.firstIndex { $0 === extra })
-        XCTAssertTrue(sorters[at - 1] is ImportSHPZResolver, "after the built-in ones up to the TXT resolvers")
+        XCTAssertTrue(sorters[at - 1] is ImportMissionV2PackageResolver, "after the built-in ones up to the TXT resolvers")
         XCTAssertTrue(sorters[at + 1] is ImportKMZResolver, "before the yet-to-be-ported ones, KMZ among them")
-        XCTAssertEqual(sorters.count, 19)
+        XCTAssertEqual(sorters.count, 22)
         // the ported built-ins keep 5.5's relative order; a class 5.5 lists
-        // twice is named by its extension the second time ("X(.ext)")
+        // twice is named by its extension the second time ("X(.ext)"), and
+        // the non-strict data package resolver as "(non-strict)"
         let names = sorters.compactMap { r -> String? in
             if r is PlainResolver { return nil }
             let name = String(describing: type(of: r))
+            if let p = r as? ImportMissionPackageResolver, !p.strict { return name + "(non-strict)" }
             let byExt = "\(name)(\(r.ext ?? ""))"
             return ImportResolvers.kernelOrder.contains(byExt) ? byExt : name
         }

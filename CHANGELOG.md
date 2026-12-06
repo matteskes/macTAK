@@ -96,6 +96,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - a table whose name needs quoting in SQL (`my-table`) fails to import;
   - a table row under a GeoPackage has no Go To, and deleting it does
     nothing; delete the file's row instead.
+- Data package import (G4.5b), as ATAK 5.5 does it. A data package
+  (`.zip` or `.dpk` with a manifest), or a zip that is nothing else, is
+  copied into `tools/datapackage` and unpacked: its overlays, markers and
+  other files go where ATAK puts them, and its CoT goes onto the map. A
+  package dropped into `tools/datapackage` by hand is unpacked too, and a
+  relaunch doesn't unpack it again. As in 5.5, a package's shapefile shows
+  only after the next launch. The Data Packages list comes with export
+  (G4.5c), and the server settings and certificates inside a package with
+  the preference and certificate import (G4.7).
 - CoT file import (G4.5a), as ATAK 5.5 does it. A `.cot` file is imported
   as if the network had brought it: its marker, route, line, contact or
   chat message appears, and the file itself isn't copied anywhere. A

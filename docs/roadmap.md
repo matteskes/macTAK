@@ -155,8 +155,8 @@ KML/KMZ, GPX, shapefile, GeoJSON import/export (GDAL-backed via the engine's `fo
   - Gates: an elevation-at-point check, and the MVT resolvers' parse answering as in 5.5.
 - **G4.5 — CoT files and mission packages:**
   - `ImportCotResolver` into the Swift CoT model.
-  - Mission packages through `ImportMissionPackageResolver` and 5.5's extractor and manifest. G3.2b's `DataPackage.swift` grows from server connections to every entry, each sent through the resolvers.
-  - Mission-package export, as 5.5's data-package tool builds it.
+  - Mission packages through `ImportMissionPackageResolver` and 5.5's extractor and manifest, each entry sent through the resolvers. The prefs and certificates inside a package come with 5.5's pref and certificate resolvers in G4.7, where G3.2b's `DataPackage.swift` becomes their handler (owner, 2026-12-05).
+  - Mission-package export, as 5.5's data-package tool builds it, with its Data Packages list.
   - Gate: a CI round-trip that exports a package, imports it, and checks the items match.
 - **G4.6 — user icon sets:** `ImportUserIconSetResolver` and a Swift port of `UserIconDatabase`, with 5.5's five default sets bundled and offered in the Point Dropper (G3.9b). Gate: a CI pixel gate.
 - **G4.7 — the rest of 5.5's resolvers:** imagery (layers, with vector MBTiles drawn by takkernel's `GLVectorTiles`, GRG, tilesets, KMZ packages), JPEG with the Gallery source, video files, TXT/XML, contact CSV, SQLite, prefs, certificates and support info. APK and INFZ files are matched and refused with a reason, since macOS can't install Android plugins (G6, item 6).
