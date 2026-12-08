@@ -16,7 +16,7 @@ homebrew:openjpeg,OpenJPEG,2.5.4,BSD-2-Clause,https://github.com/uclouvain/openj
 homebrew:openssl@3,OpenSSL,3.5.10,Apache-2.0,https://www.openssl.org,Contents/Frameworks/libcrypto.3.dylib + libssl.3.dylib,libcrypto;libssl,,apache-2.0.txt,the process's single TLS library (commo and curl)
 homebrew:pcre2,PCRE2,10.49,PCRE2-licence (BSD-style),https://github.com/PCRE2Project/pcre2,Contents/Frameworks/libpcre2-8.0.dylib,libpcre2,,pcre2-license.txt,glib dependency
 homebrew:protobuf,Protocol Buffers,36.2,BSD-3-Clause,https://github.com/protocolbuffers/protobuf,Contents/Frameworks/libprotobuf-lite.36.2.0.dylib + libutf8_range.36.2.0.dylib + libutf8_validity.36.2.0.dylib,libprotobuf;libutf8,,protobuf-license.txt,commo's wire format
-homebrew:sqlite,SQLite,3.54.1,blessing,https://www.sqlite.org,Contents/Frameworks/libsqlite3.dylib,libsqlite3,,sqlite-blessing.txt,the one runtime for engine + GDAL + PROJ + SpatiaLite
+homebrew:sqlite,SQLite,3.55.0,blessing,https://www.sqlite.org,Contents/Frameworks/libsqlite3.dylib,libsqlite3,,sqlite-blessing.txt,the one runtime for engine + GDAL + PROJ + SpatiaLite
 homebrew:uriparser,uriparser,1.0.3,BSD-3-Clause,https://uriparser.github.io/,Contents/Frameworks/liburiparser.1.dylib,liburiparser,,uriparser-license.txt,libKML dependency
 homebrew:webp,libwebp (+SharpYUV),1.6.0,BSD-3-Clause,https://chromium.googlesource.com/webm/libwebp,Contents/Frameworks/libwebp.7.dylib + libsharpyuv.0.dylib,libwebp;libsharpyuv,,libwebp-license.txt,
 homebrew:xz,xz (liblzma),5.8.5,0BSD,https://tukaani.org/xz/,Contents/Frameworks/liblzma.5.dylib,liblzma,,0bsd.txt,only liblzma (0BSD) ships; the GPL xz CLI does not

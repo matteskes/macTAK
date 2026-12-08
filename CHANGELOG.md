@@ -357,6 +357,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (the callsign, and the engine's OGR, Access and MVT checks for the
   import resolvers) now call its `onMain` helper, as the data-package
   hooks already did (S2). Behaviour is unchanged.
+- The sqlite pin moves to 3.55.0 (`Brewfile.lock.json`), Homebrew's new
+  release. CI's runners picked it up, and every engine build stopped at
+  the pin check (first seen on #344). The app ships Homebrew's
+  libsqlite3, the one SQLite for the engine, GDAL and PROJ. The GDAL/PROJ
+  dist, the engine with ANGLE, commo and gdal-java were rebuilt on
+  3.55.0, and `make check-deps`, `make test-render` and
+  `make test-app-bundle` pass. `licenses/inventory.csv` and
+  `THIRD-PARTY-NOTICES.md` name 3.55.0.
 
 ### Fixed
 
