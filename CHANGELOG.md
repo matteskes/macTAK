@@ -229,6 +229,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (G4.5d), KML imported as shapes (G4.2d), the drawing tools (G4.17);
   and 5.5's GRG overlay (G4.7a).
 - The G4 plan also gains 5.5's grid lines (G4.9d, from #347).
+- The G4 plan gains a build order, with shapes first among the new
+  work and a checkpoint run halfway; the data package lasso moves back
+  from G5 as G4.5e.
 - Multi-Select in the Overlay Manager first asks for the action, as ATAK
   5.5's "Choose Multi-Select Action" does: Edit Features (G4.2c3) or
   Delete.

@@ -193,6 +193,34 @@ the app.
 | G4.17 | drawing tools: the toolbar, creating and editing shapes, editable details, telestration, tactical graphics, BPHA | a drawn shape's pixels and CoT; an edit kept across a relaunch |
 | Exit | `make g4-exit`: the fixture set imported from a clean start, compared with ATAK 5.5 running in an Android emulator | overlays, items and elevation match 5.5's for the same files; the owner watches |
 
+### Build order
+
+Set 2026-12-07 (owner). The milestone numbers stay as they are, so the
+references in issues, PRs and these notes still hold; this list, not
+the numbering, says what is built next. Shapes go first among the new
+work because 5.5's Download and Cache, route-around, the route
+profile's analysis panel, rubbersheets, hashtags and the data package
+lasso all use them.
+
+1. G4.5c3, the map select tool, already under way.
+2. Shapes: G4.5d, then G4.17, then G4.2d.
+3. Elevation: G4.4c–g, in that order (all but G4.4g could also come
+   before shapes).
+4. G4.14, attachments: G4.7b's JPEG import, G4.8b and G4.16 use them.
+5. Imagery: G4.9a with G4.7a, then G4.7b–d, then G4.9b–d.
+6. **Checkpoint run:** `make g4-exit` over the fixtures of the work done
+   so far (import, shapes, elevation, imagery), against 5.5 as the exit
+   does. It doesn't close anything; what fails is fixed before step 7.
+7. G4.6, icon sets (it needs nothing, so it may fill a gap anywhere).
+8. G4.10, then G4.12.
+9. G4.8, export, a–e: after everything it exports.
+10. G4.11, route tools: route-around needs shapes.
+11. G4.13, track history: its export after G4.8.
+12. G4.15, the TAK.gov link: after G4.4d and G4.9.
+13. G4.16, hashtags: after attachments.
+14. G4.5e, the lasso: after G4.17. It may come any time after step 2.
+15. The exit.
+
 ### The PRs
 
 Each PR appends its as-built section here, as in G3.
@@ -496,9 +524,9 @@ behind the facade. Gate: a pixel gate.
     clicking them on the map.
 
   Moved to G5 (owner, 2026-12-06): a package's Send, the server
-  download (`MissionPackageQueryResultView`), the transfer log
-  (`FileTransferLogView`) and the lasso (`LassoSelectionReceiver`, which
-  needs 5.5's `RegionShapeTool`).
+  download (`MissionPackageQueryResultView`) and the transfer log
+  (`FileTransferLogView`). The lasso came back to G4 as G4.5e (owner,
+  2026-12-07), once shapes were planned.
 - **d `g4/drawing-shapes`.** Added 2026-12-07 (owner): shapes received
   by CoT, from CoT files, data packages and the network, drawn on the
   map as 5.5 draws them. Today they import as list entries with no shape.
@@ -511,6 +539,12 @@ behind the facade. Gate: a pixel gate.
   (`CircleDetailsView`, `RectangleDetailsView`, `ShapeDetailsView` and
   the rest; editing is G4.17). Gate: each shape type's pixels from a CoT
   file, and a CoT round trip.
+- **e `g4/lasso`.** Back from G5 (owner, 2026-12-07): 5.5's lasso
+  (`LassoSelectionReceiver`, `LassoSelectionDialog`,
+  `LassoContentProvider`) over `RegionShapeTool`, picking or removing a
+  package's items by an area drawn on the map. After G4.17. Gate: the
+  items inside a drawn area added to a package, and the ones outside
+  left out.
 
 #### G4.6, user icon sets
 
@@ -802,6 +836,8 @@ G4.5d. Best built before G4.8's exports, which carry shapes.
 - **c `g4/exit-run`.** `make g4-exit`, scripted with the app's
   `--exit-script` as G3's was. It imports the same fixtures into macTAK
   from a clean start and checks the result against b's record.
+- The same run, over the fixtures built so far, is the checkpoint in
+  the build order (step 6).
 - Then a docs PR closes G4.
 
 ### Fixtures
@@ -2409,7 +2445,7 @@ The app makes the store (`fileinfodb.sqlite` per suite) and the watcher, and sta
 
 **Not as 5.5:**
 
-- **Map Select** is greyed out until G4.5c3. **Send, Download, the transfer log and Lasso** are greyed out until G5.
+- **Map Select** is greyed out until G4.5c3. **Send, Download and the transfer log** are greyed out until G5; **Lasso** until G4.5e.
 - **Header buttons.** The Overlay Manager here is a sidebar tree, so a package's header buttons (Edit, Add, Save, Delete Contents) are in a menu on its row, and a file's long press is its context menu.
 - **The discard prompt** asks at quit: the sidebar's Overlay Manager is never closed.
 - **Images and attachments.** macTAK has no image viewer or attachments gallery: an image, or a file with no handler, opens in the system's app, and an attached item's attachments open as its folder.
