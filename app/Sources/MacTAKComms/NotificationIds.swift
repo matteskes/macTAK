@@ -20,20 +20,20 @@ public enum NotificationUtil {
 }
 
 /// NotificationIdRecycler: `max` ids from `baseId` on, used in turn.
-public final class NotificationIdRecycler: @unchecked Sendable {
+final class NotificationIdRecycler: @unchecked Sendable {
     private let baseId: Int
     private let maxNotifications: Int
     private var curId: Int
     private let lock = NSLock()
 
-    public init(baseId: Int, max: Int) {
+    init(baseId: Int, max: Int) {
         self.baseId = baseId
         curId = baseId
         maxNotifications = max
     }
 
     /// getNotificationId: the next id, back to `baseId` after the last.
-    public func getNotificationId() -> String {
+    func getNotificationId() -> String {
         lock.lock()
         defer { lock.unlock() }
         curId += 1
@@ -52,7 +52,8 @@ private final class NotificationIdCounter: @unchecked Sendable {
     func next() -> Int {
         lock.lock()
         defer { lock.unlock() }
-        defer { current += 1 }
-        return current
+        let id = current
+        current += 1
+        return id
     }
 }
