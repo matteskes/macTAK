@@ -181,12 +181,15 @@ the app.
 | G4.5 | CoT files; mission packages, import and export | a CoT file's marker on the map; an export → import round trip in CI |
 | G4.6 | user icon sets, with 5.5's five default sets | an icon-set point's pixels (CI) |
 | G4.7 | the rest of 5.5's resolvers: imagery (layers, with vector MBTiles, GRG, tilesets, KMZ packages), JPEG and video, TXT/XML, contact CSV, SQLite, JSON prefs, support info, APK and INFZ | a test per resolver; an imagery pixel gate; a JPEG's point on the map |
-| G4.8 | export: 5.5's `ExporterManager` and the Overlay Manager's multi-select Export to KML, KMZ, SHP, GPX and mission packages; the media and video exporters; Tile Capture | export → import round trips per format (CI); a captured area's pixels |
+| G4.8 | export: 5.5's `ExporterManager` and the Overlay Manager's multi-select Export to KML, KMZ, SHP, GPX and mission packages; the media and video exporters; Tile Capture; Image Capture; FTP upload | export → import round trips per format (CI); a captured area's pixels; an upload to a local server |
 | G4.9 | Map Layers: imagery choice, online sources (WMS, WMTS), Download and Cache, transparency, outlines; the whole Map Controls group | a chosen layer's pixels; an online source from a local server; a cached area drawn offline |
 | G4.10 | 3D models (files and streaming mesh services) and WFS | a model's pixels; a WFS layer from a local server |
 | G4.11 | route tools: navigation and cues, the planner framework, route-around regions, embedded routes, draw mode, whole-line drag, dimming | a scripted self reaching each checkpoint with 5.5's cues; a route-around region in a planner's request |
-| G4.12 | rubbersheeting: images and models fitted by hand, exported as GRG or OBJ | a fitted image's pixels; an export → import round trip |
+| G4.12 | rubbersheeting: images and models fitted by hand, exported as GRG or OBJ; vehicle shapes | a fitted image's pixels; an export → import round trip; a placed vehicle's pixels |
 | G4.13 | track history: breadcrumbs, the Track History tool, export, server tracks | a recorded track's points; an export → import round trip; server tracks from a local server |
+| G4.14 | marker attachments, with the image gallery and viewer they need | an attachment kept with its marker; its badge's pixels; a sent attachment received |
+| G4.15 | the TAK.gov link: sign-in and synced map sources (imagery and terrain) | map sources synced from a local stand-in server |
+| G4.16 | hashtags: tags in remarks, the overlay and search, package tags on import | a marker found by its tag; a package's tags on its items |
 | Exit | `make g4-exit`: the fixture set imported from a clean start, compared with ATAK 5.5 running in an Android emulator | overlays, items and elevation match 5.5's for the same files; the owner watches |
 
 ### The PRs
@@ -560,6 +563,16 @@ Each resolver is ported with its matching rules and destination, in
   `ImageryCaptureDialog` with its post-processing of imagery and map
   items for a drawn area. Gate: a captured area's pixels against the
   source imagery's.
+- **d `g4/image-capture`.** Added 2026-12-07 (owner): 5.5's
+  `imagecapture` (about 3,800 lines): `ImageDialog`, `CapturePP` and the
+  offscreen capture service, a drawn map area captured as an image,
+  with `GridTool`'s optional grid and labels, saved as an image or a
+  GRG. Gate: a captured image's pixels against the map's.
+- **e `g4/ftp-upload`.** Added 2026-12-07 (owner): 5.5's `ftp` (about
+  1,000 lines): `FtpUploader` and its store-file operation, files and
+  data packages sent to an FTP or FTPS server. FTPS certificates are
+  checked, as for remote import. Gate: an upload to a local FTPS test
+  server.
 
 #### G4.9, Map Layers
 
@@ -635,13 +648,20 @@ and what G3.10 left out.
 Added 2026-12-07 (owner). 5.5's `rubbersheet` (about 7,600 lines),
 after G4.10, whose model loading it uses.
 
-- **`g4/rubbersheet`.** `RubberSheetManager`, `RubberImage` and
+- **a `g4/rubbersheet`.** `RubberSheetManager`, `RubberImage` and
   `RubberModel` with their GL renderers, the edit tools
   (`RubberSheetEditTool`, `RubberModelEditTool`), the Overlay Manager
   entry with its Import button, the image and model drop-downs, and
   export (`ExportGRGTask`, `ExportOBJTask`). Likely two PRs, images
   then models.
-- Gates: a fitted image's pixels; a GRG export → import round trip.
+- **b `g4/vehicles`.** Added 2026-12-07 (owner): 5.5's `vehicle`
+  (about 7,300 lines): `VehicleShape` outlines and `VehicleModel`
+  models placed on the map, `VehicleRotationTool` and
+  `VehicleModelEditTool` (over `RubberModelEditTool`), the details view,
+  `VehicleModelDetailHandler` for CoT, and the vehicle palette G3.9 left
+  out.
+- Gates: a fitted image's pixels; a GRG export → import round trip; a
+  placed vehicle's pixels and its CoT round trip.
 
 #### G4.13, track history
 
@@ -659,12 +679,64 @@ Added 2026-12-07 (owner). 5.5's `track` (about 12,800 lines).
 - Gates: a recorded track's points; an export → import round trip; a
   server's track history from a local test server.
 
+#### G4.14, marker attachments
+
+Added 2026-12-07 (owner). 5.5's `attachment` (about 3,300 lines), and
+from `image` only what attachments need (owner): G4.8b's media exporter
+comes after it.
+
+- **a `g4/attachments`.** `AttachFileTask`, `AttachmentBroadcastReceiver`
+  and `AttachmentMapOverlay`: files and photos attached to a marker,
+  kept in 5.5's attachments folder by uid, listed in the Overlay
+  Manager; the badges (`AttachmentBillboardLayer`); sending them
+  (`DeleteAfterSendCallback`).
+- **b `g4/attachment-viewer`.** From `image`: `ImageGalleryReceiver`
+  with its file adapter (`ImageGalleryBaseAdapter`,
+  `ImageGalleryFileAdapter`), `ImageDropDownReceiver` and
+  `ImageDetailsView` for one image, and `ExifHelper` for its metadata,
+  as SwiftUI. Image markup (`ImageEditReceiver`, `quickpic`), NITF,
+  360° images and the rest of `image` stay in G6's long tail.
+- Gates: an attachment kept with its marker across a relaunch; its
+  badge's pixels; a sent attachment received by a second client.
+
+#### G4.15, the TAK.gov link
+
+Added 2026-12-07 (owner). 5.5's `eud` (about 1,900 lines), after G4.4d
+and G4.9, which it feeds.
+
+- **`g4/takgov-link`.** `EudRegistrationWorkflow` and
+  `EudApiWorkflowUI`: the OAuth device sign-in, its tokens kept in the
+  Keychain where 5.5 uses encrypted preferences
+  (`EncryptedPreferencesOAuthDataStore`); `EudApiClient`'s map source
+  sync, imagery into Map Layers and terrain into tiled terrain, synced
+  sources removed when tak.gov drops them; the preference screen.
+- Left out: `EudApiProductProvider`'s products and plugin updates,
+  which are Android packages (as G4.7d).
+- Gate: sign-in and sync against a local test server standing in for
+  tak.gov; never tak.gov itself in CI.
+
+#### G4.16, hashtags
+
+Added 2026-12-07 (owner). 5.5's `hashtags` (about 3,400 lines).
+
+- **a `g4/hashtags`.** `HashtagManager` and its content types, tags
+  parsed from remarks (`RemarksLayout`, `HashtagEditText`,
+  `HashtagDialog`), sticky hashtags, attachments' tags
+  (`AttachmentHashtagListener`, after G4.14).
+- **b `g4/hashtag-overlay`.** The Hashtags overlay in the Overlay
+  Manager, `HashtagSearch` and sort modes, delete by tag; and a data
+  package's remarks tags copied onto each item on import, the gap G4.5b
+  noted.
+- Gates: a tagged marker found by its tag; an imported package's items
+  carrying its tags.
+
 #### The exit
 
 - **a `g4/exit-fixtures`.** One file per resolver, plus a mission
   package that holds one of each (§Fixtures), checked in with
   their licences. From G4.9–G4.13: an imagery source file, a 3D model,
-  a WFS config, a rubbersheet image and a recorded track.
+  a WFS config, a rubbersheet image and a recorded track; from
+  G4.14–G4.16, a marker with an attachment and a tagged marker.
 - **b `g4/exit-reference`.** ATAK-CIV 5.5.1.10 built from the pin. The
   owner adds an Android emulator to VMPal (File › Add Phone or Tablet…,
   which only the owner can do). A script installs ATAK there with

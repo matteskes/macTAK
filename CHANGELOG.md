@@ -221,6 +221,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   WFS (G4.10); route tools, including route navigation (G4.11);
   rubbersheeting (G4.12); track history (G4.13); and Tile Capture with
   the media and video exporters (G4.8).
+- The G4 plan also gains marker attachments with the image viewer they
+  need (G4.14), the TAK.gov link for synced map sources (G4.15),
+  hashtags (G4.16), vehicle shapes (G4.12), and Image Capture and FTP
+  upload (G4.8).
 - Multi-Select in the Overlay Manager first asks for the action, as ATAK
   5.5's "Choose Multi-Select Action" does: Edit Features (G4.2c3) or
   Delete.
