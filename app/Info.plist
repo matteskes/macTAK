@@ -22,6 +22,21 @@
 	<string>0.0.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<!-- tak:// links, as 5.5's manifest takes them (G3.2f): a TAK Portal's
+	     enroll and preference links open here (TakLink). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>TAK link</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tak</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>27.0</string>
 	<key>NSLocalNetworkUsageDescription</key>

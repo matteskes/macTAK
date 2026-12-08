@@ -19,7 +19,9 @@ servers:
 - with client certificates enrolled for by username and password, and
   the device profile fetched (G3.2c)
 - with a Servers section in the sidebar to add, import, enroll and
-  connect, and its status shown per server (G3.2d).
+  connect, and its status shown per server (G3.2d)
+- with a TAK Portal's `tak://` enroll and preference links opened, asked
+  about as 5.5 asks (G3.2f).
 
 Every TAK connection uses commo's OpenSSL 3, and the bundle carries
 OpenSSL's legacy provider.
@@ -1062,6 +1064,105 @@ with a public CA's certificate.
   added to the Keychain by hand is not trusted.
 - 5.5 keeps the username and password (`TYPE_COT_SERVICE`). macTAK keeps
   no passwords: a client certificate is what connects.
+
+### G3.2f — tak:// links (2026-12-07, branch `g3/tak-links`)
+
+A TAK Portal hands a new user two links, to tap or to scan as a QR code:
+one enrolls the device, one sets its callsign, team and role. macTAK
+opens both.
+
+#### What 5.5 does (read at the pin)
+
+- The manifest's `VIEW` filter takes every `tak://` URI. `ATAKActivity`
+  broadcasts it as `ONSTART_URI`, and three receivers match on host and
+  path.
+- `CotMapComponent`, `com.atakmap.app/enroll?host=&username=&token=`:
+  with all three present it asks "Would you like to perform quick
+  enrollment as '…' with the server '…'? Please make sure you trust this
+  server before connecting." Yes calls
+  `CertificateEnrollmentClient.onEnrollmentOk(host, "", host, username,
+  token)`: a quick connect (G3.2e) whose password is the token.
+- `PreferenceControl`, `com.atakmap.app/preference?keyN=&typeN=&valueN=`:
+  it asks "Would you like to apply the configuration from an external
+  source?" Yes sets each `key…` with the `type…` and `value…` that share
+  its postfix: `string` (also with no type), `boolean`, `integer`, `long`,
+  in any case; another type sets nothing. A value that doesn't parse is
+  false or 0 (`Parsers`).
+- `ImportExportMapComponent`, `com.atakmap.app/import?url=`: not ported.
+- Android's `Uri.getQueryParameter` takes the first value under a name,
+  percent-decoded, with `+` a space.
+
+#### What changed
+
+- **`TakLink`**: a `tak://` URL as an enrollment or a list of typed
+  preferences, read by the rules above.
+- **`TakLinks`**: the links opened with the app, asked about one at a
+  time in the order they came. Yes to an enroll link is
+  `ServerConnections.quickConnect` with the token; a failure is shown and
+  keeps no server. Yes to a preference link is `SelfDetails.take`.
+- **`SelfDetails.take`**: stores the values under ATAK's keys and reads
+  every detail again through the rules a launch reads them by
+  (`ensureValidGroup`, the rate defaults), then saves and tells once. The
+  loading moved out of `init` into `reload`, which `init` and `take` share.
+- **The app**: `Info.plist` registers the `tak` scheme;
+  `application(_:open:)` hands the URLs to `TakLinks`; a sheet over the map
+  asks in 5.5's words, shows the enrollment's progress and what went
+  wrong.
+- **Tests** (10): `TakLinkTests` (5) for the reading, `TakLinksTests` (4)
+  for the questions and what yes and no do, the enroll gate against the
+  fake enrollment server, and `SelfDetailsTests` (1) for `take`.
+
+#### Results (dev Mac, Apple M2, macOS 27.2.1)
+
+| Gate | Result |
+|---|---|
+| `make test-app` | 485 tests: 483 pass, 1 is skipped (it needs `MACTAK_NETWORK_TESTS=1`) and 1 fails, `MeshTests.testPresenceAdvertisesTheDirectTcpEndpoint`, which fails the same way on `origin/main` on this Mac, whose `lo0` carries a second address (`127.51.68.120`) |
+| A/B: `take` sets the details without `loading` (before the review fixes below) | `testTakesALinksPreferences` fails: `("Cyan") is not equal to ("Pink")`, the first detail's save having written the old team back |
+| A/B: `take` stores every key | it fails: `XCTAssertNil failed: "[]" - a key that isn't kept here is never written` |
+| A probe app with macTAK's scenes and its own URL scheme | `application(_:open:)` gets the URL on a launch by it (before `applicationDidFinishLaunching`) and while running, and a sheet whose binding is already set when the window first shows is presented |
+| `make lint` | passes (shellcheck, actionlint); markdownlint-cli2 0.24.2 on the changed documents: 0 issues |
+
+#### Review fixes (replacement PR, 2026-12-07)
+
+The contributor's branch is on an organisation's fork, so the owner's
+review fixes came in a replacement PR, on top of their commit and `main`:
+
+- **One split of a link's preferences:** `SelfDetails.sort` returns the
+  kept and unused ones. `take`, `TakLinks` and the sheet's list each
+  filtered with `keeps` before.
+- **`reload`:** sets `loading`, reads the details and clears it with
+  `defer`, for `init` and `take`; the flag was set and cleared by hand in
+  both. A/B: `reload` without the flag fails 10 of `SelfDetailsTests`'s 13.
+- **`TakLink` moved to `Servers/`,** next to `TakLinks`, and throws its own
+  `TakLinkError`, not `ImportError`: a link isn't an import.
+- **`Error.displayText`** (`ErrorText.swift`): the sheet shows a
+  Foundation or Security error (an `NSError`) by its localized text, not
+  the `Error Domain=… Code=…` dump; macTAK's own errors by their
+  description, as before (`ErrorTextTests`). The Servers pane's Quick
+  Connect sheet still shows `"\(error)"`; it can move to `displayText` in
+  its own PR.
+- **Nits:** the enrollment's three parts are read once; an empty key is
+  still a key, as in 5.5's `generateUserRequest` (a test case covers it).
+
+Not run by an agent: the app itself opening a link, and an enrollment by
+link against a real TAK server.
+
+#### Unlike 5.5
+
+- 5.5 writes any key a preference link names. macTAK sets only the
+  preferences it keeps, today the self details, and names the others as
+  unused in the question; a link with none of them is refused. The app's
+  own state (the server list, the mesh) lives in the same settings, so a
+  link must not be able to write there.
+- 5.5's `bestDeviceUID` check compares the parameter's name, so it never
+  fires, and a link can set the uid. Here the uid is the device's and no
+  preference.
+- The preference question lists what the link sets. 5.5's doesn't.
+- A link that can't be used says why. 5.5 drops an enroll link that lacks
+  a part silently, and asks about a preference link that sets nothing.
+- 5.5 logs the whole URI, token and all. Nothing here prints the token.
+- The preferences 5.5 keeps that macTAK reads elsewhere (the Units
+  settings' keys) are not set by a link yet.
 
 ## G3.3 — mesh networking (plan approved 2026-11-17)
 
