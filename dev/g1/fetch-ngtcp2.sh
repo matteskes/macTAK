@@ -35,6 +35,11 @@ OPENSSL="$(brew --prefix openssl@3 2>/dev/null || true)"
 openssl_version="$(PKG_CONFIG_PATH="$OPENSSL/lib/pkgconfig" pkg-config --modversion openssl)"
 [[ "$(printf '%s\n%s\n' "$MIN_OPENSSL" "$openssl_version" | sort -V | head -1)" == "$MIN_OPENSSL" ]] \
   || die "openssl@3 is $openssl_version; the ossl backend needs ≥ $MIN_OPENSSL (SSL_set_quic_tls_cbs)"
+# the pin follows Homebrew's libngtcp2 formula: an ngtcp2 release fails this
+# until VERSION and SHA256 move too (CONTRIBUTING.md, "Moving a Homebrew
+# pin", the security fast path; issue #318)
+python3 -I "$G1/../deps/brew-pins.py" --formula libngtcp2 "$VERSION" "$SHA256" dev/g1/fetch-ngtcp2.sh \
+  || die "Homebrew's libngtcp2 moved past this pin (above)"
 
 if [[ -f "$PREFIX/lib/libngtcp2_crypto_ossl.a" && -f "$PREFIX/.version-$VERSION" ]]; then
   log "ngtcp2 $VERSION already built in $PREFIX"

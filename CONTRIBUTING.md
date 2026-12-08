@@ -229,6 +229,37 @@ A new package goes into the `Brewfile` and every workflow's `brew install`
 line that needs it, then `--write`. GDAL, PROJ and libspatialite are pinned
 in `dev/deps/deps.lock` instead (`dev/deps/README.md`).
 
+curl and ngtcp2 are built from source, static inside commo, and pinned by
+`VERSION` and `SHA256` in `dev/g1/fetch-curl.sh` and
+`dev/g1/fetch-ngtcp2.sh`: the tarball Homebrew's `curl` and `libngtcp2`
+formulas fetch. Each script checks that before it starts
+(`brew-pins.py --formula`), so a Homebrew release of either fails the
+comms build the same way, until the pin moves. To move one: set `VERSION`
+and `SHA256` to Homebrew's (the check prints them), update the row in
+`licenses/inventory.csv` and the count in `docs/license-audit.md`, and
+rebuild with `MACTAK_BREW_PINS=warn` (`fetch-curl.sh` rebuilds on its own
+when openssl@3 moves; `fetch-ngtcp2.sh` only when its version does).
+
+### Security releases: the fast path
+
+OpenSSL is the process's one TLS library, and curl and ngtcp2 carry TLS
+for commo's HTTPS and QUIC. A **security release** of any of the three
+(an OpenSSL advisory, a curl release with CVEs, an ngtcp2 release that
+names one) moves its pin **as soon as the suites pass**, in its own PR,
+not at the next milestone and not batched with other work (ADR 0001, item
+A5). The suites are `make test-app`, `make test-tls-floor`, `make
+test-commo-https` and `make test-quic` for all three, plus `make
+test-render`, `make check-deps` and `make test-app-bundle` for openssl@3,
+which the engine loads too. Homebrew usually packages an OpenSSL patch
+release within a day or two, and then CI turns red on its own; the PR says
+which advisory the release answers and which of its CVEs reach macTAK
+(commo uses TLS, PKCS#12 and the legacy provider, and ngtcp2 takes
+OpenSSL's TLS handshake for QUIC; nothing uses OpenSSL's own QUIC stack,
+CMS, DANE, ECH or the SIV modes). Check the 3.5 line's advisories at
+<https://openssl-library.org/news/vulnerabilities-3.5/>; a fix the current
+3.5.x lacks means the pin moves to the release that has it. Don't wait for
+OSV: its scan reads lockfiles, not the fetch scripts.
+
 ## House style — NOTES, traps, CHANGELOG
 
 The documentation culture is the repo's main asset; PRs extend it:

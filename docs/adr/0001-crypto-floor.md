@@ -51,7 +51,11 @@ HTTPS proxy, and curl's mission-package, file and URL requests.
    Legacy files (3DES, RC2-40, SHA-1 MAC) are still read, so every existing
    TAK data package and Keychain export imports, and reading one is reported.
 5. **OpenSSL 3.5 LTS security releases are adopted promptly** through the
-   Homebrew pin process, without waiting for a milestone.
+   Homebrew pin process, without waiting for a milestone. The same goes for
+   curl and ngtcp2, which carry TLS for commo's HTTPS and QUIC. The
+   procedure is CONTRIBUTING's "Security releases: the fast path"; the
+   fetch scripts fail the comms build when Homebrew's release moves past
+   their pin, as the Brewfile's pins already did for openssl@3 (#318).
 
 The work is tracked in #314, with PRs a–d in #315–#318 and the exit in #319.
 Each item lands as a commo patch with a canary that fails before the change.

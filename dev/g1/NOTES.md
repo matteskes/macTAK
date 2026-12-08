@@ -3220,3 +3220,89 @@ Not covered by a canary: the servers pane itself (SwiftUI). `make
 test-app` builds it; the hand check (the row's note, the context-menu
 toggle, Add Server's toggle) is pending. As in b1, the switch on mission-package transfers is left to the
 exit matrix (#319).
+
+## G1.37 — crypto floor d: OpenSSL 3.5.10 confirmed, and the security fast path (2026-12-07, branch `g1/crypto-floor-security-releases`, closes issue 318)
+
+ADR 0001 item A5. Two parts: what the pinned OpenSSL answers, and how a
+security release of OpenSSL, curl or ngtcp2 moves its pin from now on.
+
+**What 3.5.10 fixes.** `Brewfile.lock.json` pins `openssl@3` at 3.5.10,
+released 2026-12-01 and the newest 3.5.x tag (`openssl-3.5.10`; no
+3.5.11). Read against <https://openssl-library.org/news/vulnerabilities-3.5/>
+and the four advisories since the last pin move, every issue that affects
+the 3.5 line says the same thing:
+
+```text
+secadv/20261110.txt  CVE-2026-88822, -88823, -95691, -95692, -107496   OpenSSL 3.5 users should upgrade to OpenSSL 3.5.10
+secadv/20261117.txt  CVE-2026-35190, -107493, -124709                  OpenSSL 3.5 users should upgrade to OpenSSL 3.5.10
+secadv/20261124.txt  CVE-2026-84785, -84786, -107494, -121482          OpenSSL 3.5 users should upgrade to OpenSSL 3.5.10
+secadv/20261201.txt  CVE-2026-120666                                    OpenSSL 3.5 users should upgrade to OpenSSL 3.5.10
+```
+
+The 1 December batch's three Moderate issues, which #318 asked about, do
+not reach 3.5 at all:
+
+```text
+ECH Server Name Verification Bypass after HelloRetryRequest (CVE-2026-120665)         OpenSSL 3.5, 3.0, 1.1.1 and 1.0.2 are not affected by this issue.
+Heap Buffer Overflow When Re-Encoding Cached ASN.1 Items Above INT_MAX (CVE-2026-120667)  OpenSSL 3.5, 3.0, 1.1.1 and 1.0.2 are not affected by this issue.
+Unbounded Memory Growth in ECH Transcript Buffer From Repeated ClientHellos (CVE-2026-123780)  OpenSSL 3.5, 3.0, 1.1.1 and 1.0.2 are not affected by this issue.
+```
+
+ECH is OpenSSL 4.0's. The one 3.5 issue in that batch, AES-SIV's late
+AAD (CVE-2026-120666, Low), needs a call order commo never uses. None of
+the thirteen 3.5.10 fixes reaches code macTAK runs: seven are in
+OpenSSL's own QUIC stack, which commo doesn't use (ngtcp2 carries the
+QUIC transport and takes only the TLS handshake from OpenSSL, through
+`SSL_set_quic_tls_cbs` in its ossl backend); the rest are CMS, DANE, the
+Suite B certificate flag, CRL checking during CMS/PKCS#7 verification,
+the SIV modes, and `PEM_X509_INFO_read_bio_ex` with a caller-supplied
+stack. None of those names appears in commo, the shim or curl's OpenSSL
+backend. **The pin stays at 3.5.10**, current and with nothing
+outstanding.
+curl (8.23.0, 2026-10-14) and ngtcp2 (1.26.0, 2026-11-02) are at their
+latest releases too, and Homebrew's `curl` and `libngtcp2` formulas fetch
+the same tarballs the fetch scripts do, checksum included.
+
+**The gap.** A Homebrew release of `openssl@3` fails every CI job until
+its pin moves (§G1.33). curl and ngtcp2 had no such trigger: their pins
+are `VERSION` and `SHA256` in `fetch-curl.sh` and `fetch-ngtcp2.sh`, which
+the supply-chain workflow doesn't read, and OSV's scan reads lockfiles,
+not bash. A curl security release, which most curl releases are, would
+have gone unnoticed until someone looked.
+
+**The guard.** `brew-pins.py --formula NAME VERSION SHA256 WHERE` asks
+`brew info --json=v2 NAME` for the formula's stable version, URL and
+checksum and compares them with the pin. Both fetch scripts run it before
+their cached-build exit, so a stale pin is reported on every comms build,
+rebuilt or not. `MACTAK_BREW_PINS=warn` reports and builds on, as for the
+Brewfile pins. When brew can't describe the formula (offline, nothing
+cached) the check prints a NOTE and passes: a fetch needs the network
+anyway, a cached build doesn't, and neither should fail for Homebrew's
+API being unreachable.
+
+| Check | A | B |
+|---|---|---|
+| `--formula curl 8.23.0 95b22eb3… dev/g1/fetch-curl.sh` | | PASS, "pins curl 8.23.0, Homebrew's release" |
+| `--formula libngtcp2 1.26.0 7804aa0f… dev/g1/fetch-ngtcp2.sh` | | PASS |
+| `fetch-curl.sh` with `VERSION="8.22.0"` | | FAIL, "Homebrew's curl is 8.23.0, dev/g1/fetch-curl.sh pins 8.22.0", Homebrew's URL and sha256 printed, `[g1-curl] FATAL`, exit 2 |
+| the same under `MACTAK_BREW_PINS=warn` | | WARN, the build continues |
+| `--formula libngtcp2 1.26.0 deadbeef …` | | FAIL, "is another tarball than dev/g1/fetch-ngtcp2.sh pins" |
+| `--formula no-such-formula-xyz …` | | NOTE, exit 0 |
+| `brew-pins.py openssl@3` (the existing mode) | | PASS, unchanged |
+
+Before this section the stale `VERSION` built curl 8.22.0 without a
+word; that is the A column. `build-commo.sh` with the checks in place:
+
+```text
+[brew-pins] PASS: 5 Homebrew packages match Brewfile.lock.json
+[brew-pins] PASS: dev/g1/fetch-ngtcp2.sh pins libngtcp2 1.26.0, Homebrew's release
+[g1-ngtcp2] ngtcp2 1.26.0 already built in /Users/muehlbucks/src/macTAK/dev/g1/build-ngtcp2/prefix
+[brew-pins] PASS: dev/g1/fetch-curl.sh pins curl 8.23.0, Homebrew's release
+[g1-curl] curl 8.23.0 (openssl@3 3.5.10) already built in /Users/muehlbucks/src/macTAK/dev/g1/build-curl/prefix
+[g1-commo] G1.2 comms stack OK — dylibs + jar staged in /Users/muehlbucks/src/macTAK/dev/g1/native-dist
+```
+
+**The fast path** is in CONTRIBUTING ("Security releases: the fast
+path"): a security release of OpenSSL, curl or ngtcp2 moves its pin in
+its own PR as soon as the suites pass, with the advisory and the CVEs that
+reach macTAK named in the PR. ADR 0001's item A5 points at it.

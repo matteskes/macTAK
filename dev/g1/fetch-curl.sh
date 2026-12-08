@@ -41,6 +41,12 @@ for t in curl pkg-config make shasum; do
 done
 OPENSSL="$(brew --prefix openssl@3 2>/dev/null || true)"
 [[ -n "$OPENSSL" && -d "$OPENSSL/lib" ]] || die "brew openssl@3 missing — brew install openssl@3"
+# the pin follows Homebrew's curl formula: a curl release (most carry a
+# security fix) fails this until VERSION and SHA256 move too, as a Homebrew
+# release of openssl@3 fails build-commo.sh's pin check (CONTRIBUTING.md,
+# "Moving a Homebrew pin", the security fast path; issue #318)
+python3 -I "$G1/../deps/brew-pins.py" --formula curl "$VERSION" "$SHA256" dev/g1/fetch-curl.sh \
+  || die "Homebrew's curl moved past this pin (above)"
 
 # the version file also records the OpenSSL it was built against: a new
 # openssl@3 from brew means a rebuild, not a curl compiled against old headers
