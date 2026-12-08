@@ -177,7 +177,7 @@ the app.
 | **G4.1** | the import pipeline: the overlay store behind the facade, the resolver port, the Import Manager with 5.5's four sources | a fixture imported at runtime draws, survives a relaunch, and is gone when removed (CI pixel gate); resolver rule tests; hand check |
 | G4.2 | OGR overlays: KML/KMZ, GPX (with GPX routes), SHP(Z), GeoJSON(Z), GML(Z); GeoPackage; feature details and editing | a pixel gate per format family; `make test-gdal-network` over the import path |
 | G4.3 | FalconView DRW and LPT | a pixel gate |
-| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5; DTED streaming and the Elevation Downloader | elevation at a point after import; the MVT resolvers' parse answers as in 5.5; a streamed cell's height at a point |
+| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5; DTED streaming and the Elevation Downloader; tiled terrain and the Elevation Manager | elevation at a point after import; the MVT resolvers' parse answers as in 5.5; a streamed cell's and a tiled terrain source's height at a point |
 | G4.5 | CoT files; mission packages, import and export | a CoT file's marker on the map; an export → import round trip in CI |
 | G4.6 | user icon sets, with 5.5's five default sets | an icon-set point's pixels (CI) |
 | G4.7 | the rest of 5.5's resolvers: imagery (layers, with vector MBTiles, GRG, tilesets, KMZ packages), JPEG and video, TXT/XML, contact CSV, SQLite, JSON prefs, support info, APK and INFZ | a test per resolver; an imagery pixel gate; a JPEG's point on the map |
@@ -321,6 +321,32 @@ behind the facade. Gate: a pixel gate.
     through the live pickup that flake is about.
   - Exit run: the 5.5 reference keeps streaming at its default, on, so
     both sides stream alike.
+- **d `g4/tiled-terrain`.** Added 2026-12-07 (owner): 5.5's third
+  network elevation feature. Ports of `elev/tiles/TiledElevationSources`,
+  `TiledElevationImporter` and `contentservices/cdn/
+  TiledGeospatialContentMarshal` (terrain), with the engine's
+  `StreamingTiles`, `TileClientFactory`, `TileContainerFactory` and
+  `TileMatrixElevationSource`. Likely two PRs:
+  - **d1, the sources.** A streaming-tiles config (JSON, `"content":
+    "terrain"`, MIME `application/vnd.tak-streaming-tiles+terrain`) or
+    a local terrain tile container goes in through the Import Manager.
+    5.5 keeps them in its `Databases/streamingterrain.db` catalog,
+    reattaches them at launch, and caches streamed tiles in
+    `terraincache/<name>.sqlite`; 5.5 also sets `elmgr.terrain-cache.dir`
+    and a 40 MB `elmgr.terrain-cache.limit`, which macTAK leaves unset
+    today (§#334 as built) and takes up here. A config whose content is
+    not terrain is refused, as in 5.5.
+  - **d2, the Elevation Manager.** 5.5's Overlay Manager entry "Elevation
+    Data" opens a `LayersManager` over the elevation sources: visibility,
+    their order (`LayerZOrderControl`, which 5.5's
+    `ElevationSourcesHandler` reads; macTAK's port has no order to read
+    yet, §#334 as built) and selecting an area of a streaming source to
+    download for offline use.
+  - Certificates verified, as in c.
+  - Gate: the local HTTPS test server also serves terrain tiles; after
+    importing a config pointing at it, the height at a known point must
+    be the tiles'. d2: an order change flips which source wins at a
+    point where two overlap.
 
 #### G4.5, CoT and mission packages
 
