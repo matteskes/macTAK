@@ -330,11 +330,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let packages = missionPackages {
             let list = DataPackages(io: packages)
             let overlays = connections.overlays, notices = notices, networkUI = networkUI
-            // MissionPackageMapOverlay.toast: a notice titled "Data Package", ids in turn
-            list.notify = { [weak list] text in
-                guard let list else { return }
-                notices.post(id: list.reserveToastId(), title: DataPackages.packageName, message: text, tone: .white,
-                             zoomTo: nil)
+            // MissionPackageMapOverlay.toast: a notice titled "Data Package"
+            list.postNotice = { id, text in
+                notices.post(id: id, title: DataPackages.packageName, message: text, tone: .white, zoomTo: nil)
             }
             list.toast = { text in networkUI.toast(text) }
             list.removeMapItem = { uid in overlays.removeMapItem(uid) }

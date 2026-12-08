@@ -334,8 +334,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `NotificationIdRecycler` gives the overlays' and remote downloads'
   error notices `SpatialDbContentSource`'s four ids in turn. The Data
   Package notices take 5.5's five ids (62222–62226) in turn, where they
-  had cycled through 100; `DataPackages` now owns that cycle, which had
-  been in `MacTAKApp`. `NotificationIdsTests` and a new `DataPackagesTests`
+  had cycled through 100; `DataPackages.notify` now reserves the id and
+  hands it to the app's `postNotice` hook, where the cycle had been in
+  `MacTAKApp`. `NotificationIdsTests` and a new `DataPackagesTests`
   check cover it; the Data Package check fails on the old cycle.
 - `MacTAKApp`'s four hand-written "run on the main thread and wait" blocks
   (the callsign, and the engine's OGR, Access and MVT checks for the
