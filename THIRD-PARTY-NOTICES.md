@@ -10380,7 +10380,7 @@ EXHIBIT A -Mozilla Public License.
      Original Code Source Code for Your Modifications.]
 ```
 
-## SQLite — 3.54.1
+## SQLite — 3.55.0
 
 - SPDX / terms: blessing
 - Origin: https://www.sqlite.org
