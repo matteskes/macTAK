@@ -182,7 +182,7 @@ the app.
 | G4.6 | user icon sets, with 5.5's five default sets | an icon-set point's pixels (CI) |
 | G4.7 | the rest of 5.5's resolvers: imagery (layers, with vector MBTiles, GRG, tilesets, KMZ packages), JPEG and video, TXT/XML, contact CSV, SQLite, JSON prefs, support info, APK and INFZ | a test per resolver; an imagery pixel gate; a JPEG's point on the map |
 | G4.8 | export: 5.5's `ExporterManager` and the Overlay Manager's multi-select Export to KML, KMZ, SHP, GPX and mission packages; the media and video exporters; Tile Capture; Image Capture; FTP upload | export → import round trips per format (CI); a captured area's pixels; an upload to a local server |
-| G4.9 | Map Layers: imagery choice, online sources (WMS, WMTS), Download and Cache, transparency, outlines; the whole Map Controls group | a chosen layer's pixels; an online source from a local server; a cached area drawn offline |
+| G4.9 | Map Layers: imagery choice, online sources (WMS, WMTS), Download and Cache, transparency, outlines; the whole Map Controls group; grid lines | a chosen layer's pixels; an online source from a local server; a cached area drawn offline |
 | G4.10 | 3D models (files and streaming mesh services) and WFS | a model's pixels; a WFS layer from a local server |
 | G4.11 | route tools: navigation and cues, the planner framework, route-around regions, embedded routes, draw mode, whole-line drag, dimming | a scripted self reaching each checkpoint with 5.5's cues; a route-around region in a planner's request |
 | G4.12 | rubbersheeting: images and models fitted by hand, exported as GRG or OBJ; vehicle shapes | a fitted image's pixels; an export → import round trip; a placed vehicle's pixels |
@@ -619,8 +619,16 @@ imagery needs 5.5's chooser.
   illumination (`IlluminationDialog`), imagery transparency and
   scaling, feature center labels, lollipops, legacy altitude rendering,
   stars, and G4.4f's nadir toggle (which lands first, if G4.4f does).
+- **d `g4/grid-lines`.** Added 2026-12-07 (owner, from #347): 5.5's
+  `gridlines` (about 2,500 lines), its own "Grid Lines" overlay, not
+  part of the Map Controls group: `GridLinesOverlay` and
+  `GLGridLinesOverlay`, the MGRS zones and grid tiles (`GLZonesOverlay`,
+  `GLZoneRegion`, `GLGridTile`), the lat/long zones
+  (`GLLatLngZoneOverlay`), its Overlay Manager entry and visibility, and
+  `GridLinesPreferenceFragment`'s settings. Drawn in the engine host.
 - Gates: a chosen layer's pixels; an online source served by a local
-  test server; an area downloaded, then drawn with the server stopped.
+  test server; an area downloaded, then drawn with the server stopped;
+  the grid's pixels at a known view, within the 16.7 ms p95 frame gate.
 
 #### G4.10, 3D models and WFS
 
