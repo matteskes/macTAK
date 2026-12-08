@@ -202,6 +202,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   log, so nothing cleared stays on disk. The chat's "data not saved"
   message names this setting.
 
+- `tak://` links (G3.2f), as 5.5 takes them: a TAK Portal's enroll and
+  preference links, or a QR code's, open in macTAK (`Info.plist` registers
+  the `tak` scheme, as 5.5's manifest does). Each is asked about over the
+  map in 5.5's words before anything happens, one at a time.
+  `tak://com.atakmap.app/enroll?host=…&username=…&token=…` asks "Would you
+  like to perform quick enrollment as … with the server …?"; Yes is a Quick
+  Connect (G3.2e) with the token as the password, as 5.5's
+  `CotMapComponent` calls `onEnrollmentOk`, and a failure is shown and
+  keeps no server.
+  `tak://com.atakmap.app/preference?key1=…&type1=…&value1=…` asks "Would
+  you like to apply the configuration from an external source?" and lists
+  what it sets; Yes sets them, read as 5.5's `PreferenceControl` reads
+  them (`string`, `boolean`, `integer`, `long`; no type is a string).
+  Unlike 5.5, which writes any key a link names, macTAK sets only the
+  preferences it keeps (the self details: callsign, team, role, custom
+  role, unit type, remarks and the reporting rates) and names the rest as
+  unused; a link can't reach the app's other settings. A link macTAK can't
+  use is refused with its reason, where 5.5 drops it silently, and nothing
+  prints the token, which 5.5 logs. 5.5's third link,
+  `com.atakmap.app/import`, isn't handled yet. A failed enrollment shows a
+  system error by its localized text, not its raw dump (`TakLinkTests`,
+  `TakLinksTests`, `ErrorTextTests`).
+
 ### Changed
 
 - The G4 plan gains the rest of ATAK 5.5's elevation (`docs/roadmap.md`,
@@ -380,6 +403,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (the callsign, and the engine's OGR, Access and MVT checks for the
   import resolvers) now call its `onMain` helper, as the data-package
   hooks already did (S2). Behaviour is unchanged.
+- The sqlite pin moves to 3.55.0 (`Brewfile.lock.json`), Homebrew's new
+  release. CI's runners picked it up, and every engine build stopped at
+  the pin check (first seen on #344). The app ships Homebrew's
+  libsqlite3, the one SQLite for the engine, GDAL and PROJ. The GDAL/PROJ
+  dist, the engine with ANGLE, commo and gdal-java were rebuilt on
+  3.55.0, and `make check-deps`, `make test-render` and
+  `make test-app-bundle` pass. `licenses/inventory.csv` and
+  `THIRD-PARTY-NOTICES.md` name 3.55.0.
 
 ### Fixed
 
