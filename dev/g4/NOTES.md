@@ -177,7 +177,7 @@ the app.
 | **G4.1** | the import pipeline: the overlay store behind the facade, the resolver port, the Import Manager with 5.5's four sources | a fixture imported at runtime draws, survives a relaunch, and is gone when removed (CI pixel gate); resolver rule tests; hand check |
 | G4.2 | OGR overlays: KML/KMZ, GPX (with GPX routes), SHP(Z), GeoJSON(Z), GML(Z); GeoPackage; feature details and editing | a pixel gate per format family; `make test-gdal-network` over the import path |
 | G4.3 | FalconView DRW and LPT | a pixel gate |
-| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5; DTED streaming and the Elevation Downloader; tiled terrain and the Elevation Manager | elevation at a point after import; the MVT resolvers' parse answers as in 5.5; a streamed cell's and a tiled terrain source's height at a point |
+| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5; DTED streaming and the Elevation Downloader; tiled terrain, the Elevation Manager and DTED outlines; elevation use (Force DTED, Pull Elevation, coordinate entry); elevation overlays (slope, heat map, nadir toggle, contours) | elevation at a point after import; the MVT resolvers' parse answers as in 5.5; a streamed cell's and a tiled terrain source's height at a point; a forced-DTED point; a pixel gate and the frame gate per overlay |
 | G4.5 | CoT files; mission packages, import and export | a CoT file's marker on the map; an export → import round trip in CI |
 | G4.6 | user icon sets, with 5.5's five default sets | an icon-set point's pixels (CI) |
 | G4.7 | the rest of 5.5's resolvers: imagery (layers, with vector MBTiles, GRG, tilesets, KMZ packages), JPEG and video, TXT/XML, contact CSV, SQLite, JSON prefs, support info, APK and INFZ | a test per resolver; an imagery pixel gate; a JPEG's point on the map |
@@ -342,11 +342,61 @@ behind the facade. Gate: a pixel gate.
     `ElevationSourcesHandler` reads; macTAK's port has no order to read
     yet, §#334 as built) and selecting an area of a streaming source to
     download for offline use.
+    Also 5.5's DTED coverage outlines (`dt2/GLDt2OutlineOverlay`), one
+    colour per level, listening to the DTED file watcher (macTAK's
+    `AtakDted` already tracks the cells), shown and hidden from the same
+    Elevation Data entry.
   - Certificates verified, as in c.
   - Gate: the local HTTPS test server also serves terrain tiles; after
     importing a config pointing at it, the height at a known point must
     be the tiles'. d2: an order change flips which source wins at a
-    point where two overlap.
+    point where two overlap, and a cell's outline is drawn.
+- **e `g4/elevation-use`.** Added 2026-12-07 (owner): 5.5's two settings
+  for how elevation is used, on the same screen as streaming.
+  - **Force DTED Elevation** (`force_dted_elevation_only`, off by
+    default). 5.5 applies it in `ATAKUtilities.getElevation`, so it
+    reaches every caller of that and of `getElevationMetadata`, not only
+    the three tools its summary names (Point Dropper, Red X, Digital
+    Pointer): macTAK's `MapLocator` altitude goes through the same port.
+    The Red X and Digital Pointer don't exist in macTAK yet and pick it
+    up when built.
+  - **Pull Elevation Mode** (`pull_elevation_mode`: `dted`, `best` by
+    default, `prompt`), used by the "pull elevation" button of 5.5's
+    coordinate entry dialog (`gui/coordinateentry/
+    CoordinateEntryCapability`); `prompt` opens `ElevationChooserDialog`,
+    one row per source with data at the point. macTAK has no coordinate
+    entry dialog (`PointDropper.swift`: "Not yet: long-press coordinate
+    entry"), so e builds that dialog first, as 5.5 has it, then the
+    setting and the chooser. Likely two PRs: e1 the dialog, e2 the
+    elevation settings.
+  - Gate: a point placed with Force DTED on takes DTED's height and
+    source where 3DEP covers it too; each pull mode fills the altitude
+    as 5.5 does.
+- **f `g4/elevation-overlays`.** Added 2026-12-07 (owner): 5.5's
+  `ElevationOverlaysMapComponent`, the parts whose base is already built.
+  - **f1, slope and heat map.** 5.5's "Terrain Slope Angle" overlay over
+    the engine's `TerrainSlopeLayer`, and its heat map over the engine's
+    `ElevationHeatmapLayer` (`HeatMapOverlay`, `graphics/GLHeatMap2`),
+    wired into the engine host; their Overlay Manager entries, the
+    legend (`GradientWidget`) and key (`IsoKeyWidget`) as SwiftUI, and
+    5.5's settings for them (`ElevationOverlaysPreferenceFragment`).
+  - **f2, the nadir toggle.** `NadirElevationToggle`
+    (`elevationRenderOnNadir`, on by default) hides the elevation
+    shading while the map looks straight down; 5.5 lists it in the
+    Overlay Manager's Map Controls group, which macTAK adds here.
+  - **f3, contour lines.** `viewshed/ContourLinesOverlay`: lines built
+    from the elevation with GDAL's `ContourGenerate`, drawn as polylines
+    in their own group. First step: confirm the bundled GDAL keeps the
+    contour code; a local bundle (2026-12-07) exports
+    `GDALContourGenerate` and the JNI binding, so check the CI dist the
+    same way.
+  - Gates: a pixel gate per overlay, and each overlay held to the
+    16.7 ms p95 frame gate on ANGLE (trap #77's stack), since the slope
+    and heat map shade the terrain every frame.
+  - **Not in G4: viewshed.** 5.5's `GLViewShed2` extends the app's own
+    `graphics/GLHeatMap`, not the engine's layer, and comes with its tool
+    screens (`viewshed/ViewshedDropDownReceiver`, the point selector) and
+    links from markers and the route tools. Parked for G6 rung 7 (#346).
 
 #### G4.5, CoT and mission packages
 
