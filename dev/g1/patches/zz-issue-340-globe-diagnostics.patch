@@ -1,0 +1,64 @@
+--- a/tmp/takeng-src/cpp/renderer/core/TiledGlobe.h
++++ b/tmp/takeng-src/cpp/renderer/core/TiledGlobe.h
+@@ -6,6 +6,7 @@
+ #define TAK_ENGINE_RENDERER_CORE_TILEDGLOBE_H
+ 
+ #include <cassert>
++#include <cstdio> // macTAK (#340 diagnostics)
+ #include <functional>
+ #include <algorithm>
+ 
+@@ -18,6 +19,9 @@
+ #include "thread/Thread.h"
+ #include "thread/ThreadPool.h"
+ #include "util/Error.h"
++
++// macTAK (#340 diagnostics, not for main): tiles over the dted.sh test area
++#define MACTAK_340_OVER_TEST(b) ((b).maxY > 37.70 && (b).minY < 37.86 && (b).maxX > -122.52 && (b).minX < -122.38)
+ 
+ namespace TAK {
+     namespace Engine {
+@@ -96,6 +100,7 @@
+                         TAK::Engine::Thread::Monitor::Lock mlock(monitor);
+                         version.source++;
+                         version.quadtree++;
++                        fprintf(stderr, "#340-globe: source content updated, source v%d\n", version.source);
+                     }
+                     void sourceContentUpdated(const std::size_t zoom, const std::size_t x, const std::size_t y) NOTHROWS;
+                 private :
+@@ -464,8 +469,11 @@
+                         return code;
+ 
+                     // queue is at max capacity
+-                    if(queue.entries.size() == maxTileQueueSize)
++                    if(queue.entries.size() == maxTileQueueSize) {
++                        if (MACTAK_340_OVER_TEST(node->bounds.wgs84))
++                            fprintf(stderr, "#340-globe: queue full, L%u not queued\n", (unsigned)node->level);
+                         return Util::TE_Busy;
++                    }
+ 
+                     if (!queue.worker.get()) {
+                         code = Thread::ThreadPool_create(queue.worker, numTileFetchWorkers, fetchWorkerThread, this);
+@@ -711,6 +719,11 @@
+                                 {
+                                     node->queued = false;
+                                     node->sourceVersion = fetchSrcVersion;
++                                    if (MACTAK_340_OVER_TEST(node->bounds.wgs84))
++                                        fprintf(stderr, "#340-globe: fetched L%u (%.5f,%.5f)-(%.5f,%.5f) stamped v%d, source now v%d, data=%d\n",
++                                                (unsigned)node->level, node->bounds.wgs84.minY, node->bounds.wgs84.minX,
++                                                node->bounds.wgs84.maxY, node->bounds.wgs84.maxX,
++                                                fetchSrcVersion, service.version.source, (int)service.hasValue(tile));
+                                     if(service.hasValue(tile)) {
+                                         service.setValue(*node, tile, false);
+                                         node->derived.value = false;
+@@ -766,6 +779,10 @@
+                         }
+ 
+                         if (!service.shouldFetch(filter, *node)) {
++                            if (MACTAK_340_OVER_TEST(node->bounds.wgs84))
++                                fprintf(stderr, "#340-globe: dropped L%u (%.5f,%.5f)-(%.5f,%.5f): outside the view\n",
++                                        (unsigned)node->level, node->bounds.wgs84.minY, node->bounds.wgs84.minX,
++                                        node->bounds.wgs84.maxY, node->bounds.wgs84.maxX);
+                             node->queued = false;
+                             node.reset();
+                             continue;
