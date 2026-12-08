@@ -86,6 +86,10 @@ final class SelfDetailsTests: XCTestCase {
         XCTAssertEqual(told, 1, "told once, after all of them")
         XCTAssertTrue(SelfDetails.keeps("atakRoleType"))
         XCTAssertFalse(SelfDetails.keeps("bestDeviceUID"), "the uid is the device's, never a preference")
+        let split = SelfDetails.sort([.init(key: "locationTeam", value: .string("Red")),
+                                      .init(key: "repoStartupSync", value: .boolean(true))])
+        XCTAssertEqual(split.kept.map(\.key), ["locationTeam"])
+        XCTAssertEqual(split.unused.map(\.key), ["repoStartupSync"])
     }
 
     func testAppliesToTheSelfEvent() {

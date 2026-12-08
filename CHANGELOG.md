@@ -221,8 +221,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   unused; a link can't reach the app's other settings. A link macTAK can't
   use is refused with its reason, where 5.5 drops it silently, and nothing
   prints the token, which 5.5 logs. 5.5's third link,
-  `com.atakmap.app/import`, isn't handled yet (`TakLinkTests`,
-  `TakLinksTests`).
+  `com.atakmap.app/import`, isn't handled yet. A failed enrollment shows a
+  system error by its localized text, not its raw dump (`TakLinkTests`,
+  `TakLinksTests`, `ErrorTextTests`).
 
 ### Changed
 

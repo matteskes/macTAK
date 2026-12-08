@@ -53,6 +53,7 @@ final class TakLinkTests: XCTestCase {
              [.init(key: "a", value: .string("x"))], "another type sets nothing; nor does a key with no value"),
             ("key1=a&value1=first&value1=second", [.init(key: "a", value: .string("first"))],
              "the first value under a name"),
+            ("key1=&value1=x", [.init(key: "", value: .string("x"))], "an empty key is still a key, as in 5.5"),
         ]
         for (query, expected, why) in cases {
             let link = try TakLink(Self.url("tak://com.atakmap.app/preference?" + query))

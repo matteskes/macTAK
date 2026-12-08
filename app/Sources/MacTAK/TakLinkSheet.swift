@@ -73,8 +73,7 @@ private struct PreferenceList: View {
     let preferences: [TakLink.Preference]
 
     var body: some View {
-        let kept = preferences.filter { SelfDetails.keeps($0.key) }
-        let unused = preferences.filter { !SelfDetails.keeps($0.key) }
+        let (kept, unused) = SelfDetails.sort(preferences)
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
             ForEach(kept.indices, id: \.self) { index in
                 GridRow {

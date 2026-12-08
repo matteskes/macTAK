@@ -1103,7 +1103,7 @@ opens both.
 - **`SelfDetails.take`**: stores the values under ATAK's keys and reads
   every detail again through the rules a launch reads them by
   (`ensureValidGroup`, the rate defaults), then saves and tells once. The
-  loading moved out of `init` into `load` for it.
+  loading moved out of `init` into `reload`, which `init` and `take` share.
 - **The app**: `Info.plist` registers the `tak` scheme;
   `application(_:open:)` hands the URLs to `TakLinks`; a sheet over the map
   asks in 5.5's words, shows the enrollment's progress and what went
@@ -1117,10 +1117,32 @@ opens both.
 | Gate | Result |
 |---|---|
 | `make test-app` | 485 tests: 483 pass, 1 is skipped (it needs `MACTAK_NETWORK_TESTS=1`) and 1 fails, `MeshTests.testPresenceAdvertisesTheDirectTcpEndpoint`, which fails the same way on `origin/main` on this Mac, whose `lo0` carries a second address (`127.51.68.120`) |
-| A/B: `take` sets the details without `loading` | `testTakesALinksPreferences` fails: `("Cyan") is not equal to ("Pink")`, the first detail's save having written the old team back |
+| A/B: `take` sets the details without `loading` (before the review fixes below) | `testTakesALinksPreferences` fails: `("Cyan") is not equal to ("Pink")`, the first detail's save having written the old team back |
 | A/B: `take` stores every key | it fails: `XCTAssertNil failed: "[]" - a key that isn't kept here is never written` |
 | A probe app with macTAK's scenes and its own URL scheme | `application(_:open:)` gets the URL on a launch by it (before `applicationDidFinishLaunching`) and while running, and a sheet whose binding is already set when the window first shows is presented |
 | `make lint` | passes (shellcheck, actionlint); markdownlint-cli2 0.24.2 on the changed documents: 0 issues |
+
+#### Review fixes (replacement PR, 2026-12-07)
+
+The contributor's branch is on an organisation's fork, so the owner's
+review fixes came in a replacement PR, on top of their commit and `main`:
+
+- **One split of a link's preferences:** `SelfDetails.sort` returns the
+  kept and unused ones. `take`, `TakLinks` and the sheet's list each
+  filtered with `keeps` before.
+- **`reload`:** sets `loading`, reads the details and clears it with
+  `defer`, for `init` and `take`; the flag was set and cleared by hand in
+  both. A/B: `reload` without the flag fails 10 of `SelfDetailsTests`'s 13.
+- **`TakLink` moved to `Servers/`,** next to `TakLinks`, and throws its own
+  `TakLinkError`, not `ImportError`: a link isn't an import.
+- **`Error.displayText`** (`ErrorText.swift`): the sheet shows a
+  Foundation or Security error (an `NSError`) by its localized text, not
+  the `Error Domain=… Code=…` dump; macTAK's own errors by their
+  description, as before (`ErrorTextTests`). The Servers pane's Quick
+  Connect sheet still shows `"\(error)"`; it can move to `displayText` in
+  its own PR.
+- **Nits:** the enrollment's three parts are read once; an empty key is
+  still a key, as in 5.5's `generateUserRequest` (a test case covers it).
 
 Not run by an agent: the app itself opening a link, and an enrollment by
 link against a real TAK server.

@@ -27,6 +27,12 @@
 
 import Foundation
 
+/// Why a tak:// link can't be used.
+public struct TakLinkError: Error, CustomStringConvertible, Equatable {
+    public let description: String
+    init(_ description: String) { self.description = description }
+}
+
 public enum TakLink: Sendable, Equatable {
     case enroll(Enrollment)
     case preferences([Preference])
@@ -74,36 +80,37 @@ public enum TakLink: Sendable, Equatable {
 
     public init(_ url: URL) throws {
         guard url.scheme?.lowercased() == Self.scheme else {
-            throw ImportError("not a tak:// link")
+            throw TakLinkError("not a tak:// link")
         }
         let target = (url.host ?? "") + url.path
         let query = Query(url)
         switch target {
         case Self.enrollTarget: self = .enroll(try Self.enrollment(query))
         case Self.preferenceTarget: self = .preferences(try Self.preferences(query))
-        default: throw ImportError("macTAK doesn't open tak://\(target) links")
+        default: throw TakLinkError("macTAK doesn't open tak://\(target) links")
         }
     }
 
     private static func enrollment(_ query: Query) throws -> Enrollment {
-        let parts = ["host", "username", "token"]
-        let missing = parts.filter { (query[$0] ?? "").isEmpty }
+        let host = query["host"] ?? "", username = query["username"] ?? "", token = query["token"] ?? ""
+        let missing = [("host", host), ("username", username), ("token", token)].filter { $0.1.isEmpty }.map(\.0)
         guard missing.isEmpty else {
-            throw ImportError("the enrollment link has no \(missing.joined(separator: ", "))")
+            throw TakLinkError("the enrollment link has no \(missing.joined(separator: ", "))")
         }
-        return Enrollment(host: query["host"] ?? "", username: query["username"] ?? "", token: query["token"] ?? "")
+        return Enrollment(host: host, username: username, token: token)
     }
 
     /// PreferenceControl.generateUserRequest: every `key…` parameter, with
-    /// the `type…` and `value…` that share its postfix.
+    /// the `type…` and `value…` that share its postfix. Like 5.5, an empty
+    /// key is still a key: only a missing key or value is skipped.
     private static func preferences(_ query: Query) throws -> [Preference] {
         let preferences = query.names.filter { $0.hasPrefix("key") }.compactMap { name -> Preference? in
             let postfix = name.replacingOccurrences(of: "key", with: "")
-            guard let key = query[name], !key.isEmpty, let text = query["value" + postfix],
+            guard let key = query[name], let text = query["value" + postfix],
                   let value = Value(type: query["type" + postfix] ?? "string", text: text) else { return nil }
             return Preference(key: key, value: value)
         }
-        guard !preferences.isEmpty else { throw ImportError("the preference link sets no preferences") }
+        guard !preferences.isEmpty else { throw TakLinkError("the preference link sets no preferences") }
         return preferences
     }
 }

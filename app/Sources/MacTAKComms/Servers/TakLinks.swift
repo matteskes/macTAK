@@ -73,7 +73,7 @@ public final class TakLinks: ObservableObject {
                                                password: enrollment.token, enrollmentPort: enrollmentPort)
             showNext()
         } catch {
-            step = .failed("Couldn't enroll with \(enrollment.host): \(error)")
+            step = .failed("Couldn't enroll with \(enrollment.host): \(error.displayText)")
         }
     }
 
@@ -84,13 +84,13 @@ public final class TakLinks: ObservableObject {
     private static func firstStep(for url: URL) -> Step {
         do {
             let link = try TakLink(url)
-            if case let .preferences(preferences) = link, !preferences.contains(where: { SelfDetails.keeps($0.key) }) {
+            if case let .preferences(preferences) = link, SelfDetails.sort(preferences).kept.isEmpty {
                 let names = preferences.map(\.key).joined(separator: ", ")
                 return .failed("macTAK doesn't use the preferences this link sets: \(names)")
             }
             return .asking(link)
         } catch {
-            return .failed("\(error)")
+            return .failed(error.displayText)
         }
     }
 }

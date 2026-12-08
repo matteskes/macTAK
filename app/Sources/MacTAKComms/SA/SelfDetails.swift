@@ -11,7 +11,7 @@
 // The uid is not here: it is the device's (DeviceUID), never a preference.
 //
 // A preference link (G3.2f, TakLink) sets these while the app runs: `take`
-// stores its values and reads every detail again, so they go through the
+// stores its values and reloads every detail, so they go through the
 // same rules as at launch.
 
 import Combine
@@ -21,7 +21,7 @@ import Foundation
 public final class SelfDetails: ObservableObject {
     public let uid: String
 
-    // Each is empty only until `load` reads it, in init.
+    // Each is empty only until `reload` reads it, in init.
     @Published public var callsign = "" { didSet { if callsign != oldValue { changed() } } }
     @Published public var team = "" { didSet { if team != oldValue { changed() } } }
     @Published public var role = "" { didSet { if role != oldValue { changed() } } }
@@ -43,8 +43,8 @@ public final class SelfDetails: ObservableObject {
     public static let roles = ["Team Member", "Team Lead", "HQ", "Sniper", "Medic", "Forward Observer", "RTO", "K9"]
 
     private let settings: SettingsStore
-    /// While `load` sets the details: nothing is saved or told until it is done.
-    private var loading = true
+    /// While `reload` sets the details: nothing is saved or told until it is done.
+    private var loading = false
 
     enum Key {
         static let callsign = "locationCallsign", team = "locationTeam", role = "atakRoleType"
@@ -58,9 +58,16 @@ public final class SelfDetails: ObservableObject {
     public init(settings: SettingsStore, uid: String) {
         self.settings = settings
         self.uid = uid
-        load()
-        loading = false
+        reload()
         save()
+    }
+
+    /// Reads every detail from the settings, through the rules a launch
+    /// reads them by, without saving or telling on the way.
+    private func reload() {
+        loading = true
+        defer { loading = false }
+        load()
     }
 
     private func load() {
@@ -79,6 +86,12 @@ public final class SelfDetails: ObservableObject {
     /// Whether `key` is one of ATAK's preferences kept here.
     public static func keeps(_ key: String) -> Bool { preferenceKeys.contains(key) }
 
+    /// A link's preferences split into those kept here and the others.
+    public static func sort(_ preferences: [TakLink.Preference])
+        -> (kept: [TakLink.Preference], unused: [TakLink.Preference]) {
+        (preferences.filter { keeps($0.key) }, preferences.filter { !keeps($0.key) })
+    }
+
     private static let preferenceKeys = Set([Key.callsign, Key.team, Key.role, Key.customRole,
                                              Key.customRoleAbbreviation, Key.useTypeIcon, Key.unitType,
                                              Key.remarks, Key.strategy] + rateKeys.map(\.0))
@@ -88,12 +101,10 @@ public final class SelfDetails: ObservableObject {
     /// and every detail is read again: a save between two of them would
     /// write the old second one back over the link's.
     public func take(_ preferences: [TakLink.Preference]) {
-        let kept = preferences.filter { Self.keeps($0.key) }
+        let kept = Self.sort(preferences).kept
         guard !kept.isEmpty else { return }
         for preference in kept { settings.set(preference.value.text, forKey: preference.key) }
-        loading = true
-        load()
-        loading = false
+        reload()
         changed()
     }
 
