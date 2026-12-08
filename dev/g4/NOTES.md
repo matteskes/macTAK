@@ -190,6 +190,7 @@ the app.
 | G4.14 | marker attachments, with the image gallery and viewer they need | an attachment kept with its marker; its badge's pixels; a sent attachment received |
 | G4.15 | the TAK.gov link: sign-in and synced map sources (imagery and terrain) | map sources synced from a local stand-in server |
 | G4.16 | hashtags: tags in remarks, the overlay and search, package tags on import | a marker found by its tag; a package's tags on its items |
+| G4.17 | drawing tools: the toolbar, creating and editing shapes, editable details, telestration, tactical graphics, BPHA | a drawn shape's pixels and CoT; an edit kept across a relaunch |
 | Exit | `make g4-exit`: the fixture set imported from a clean start, compared with ATAK 5.5 running in an Android emulator | overlays, items and elevation match 5.5's for the same files; the owner watches |
 
 ### The PRs
@@ -287,6 +288,12 @@ Each PR appends its as-built section here, as in G3.
     button and Multi-Select's Edit Features (`FeatureEditListUserSelect`),
     written back through the store. Gate: a model test of an edit kept
     across a relaunch, and the owner's hand check.
+- **d `g4/drawing-kml-import`.** Added 2026-12-07 (owner): 5.5's
+  `DrawingToolsKMLImporter` and `KmlImportListActivity`, KML brought in
+  as editable drawing shapes, the second KML path 5.5 offers beside the
+  feature overlay. After G4.5d, which gives macTAK its shapes. Gate: a
+  KML's polygon, line and point imported as shapes, each kept across a
+  relaunch.
 
 #### G4.3, FalconView
 
@@ -492,6 +499,18 @@ behind the facade. Gate: a pixel gate.
   download (`MissionPackageQueryResultView`), the transfer log
   (`FileTransferLogView`) and the lasso (`LassoSelectionReceiver`, which
   needs 5.5's `RegionShapeTool`).
+- **d `g4/drawing-shapes`.** Added 2026-12-07 (owner): shapes received
+  by CoT, from CoT files, data packages and the network, drawn on the
+  map as 5.5 draws them. Today they import as list entries with no shape.
+  5.5's `drawing` importers (`DrawingShapeImporter`,
+  `DrawingCircleImporter`, `DrawingEllipseImporter`, `RectangleImporter`,
+  `MultiPolylineImporter`, `EditablePolylineImporter`) and its map items
+  (`DrawingShape`, `DrawingCircle`, `DrawingEllipse`, `DrawingRectangle`,
+  `GenericPoint`) for `u-d-f`, `u-d-f-m`, `u-d-c-c`, `u-d-c-e`, `u-d-r`
+  and `u-d-p`, kept by the StateSaver, with their details views read-only
+  (`CircleDetailsView`, `RectangleDetailsView`, `ShapeDetailsView` and
+  the rest; editing is G4.17). Gate: each shape type's pixels from a CoT
+  file, and a CoT round trip.
 
 #### G4.6, user icon sets
 
@@ -510,7 +529,11 @@ Each resolver is ported with its matching rules and destination, in
     it, vector MBTiles included: 5.5 draws those with takkernel's
     `GLVectorTiles` and its OMT and RBT styles (§G4.4b as built). Its
     pixel gate covers G4.4b's `mvt-line.mbtiles`;
-  - `ImportGRGResolver`;
+  - `ImportGRGResolver`, with 5.5's GRG overlay (added 2026-12-07,
+    owner): `GRGMapComponent`, `GRGMapOverlay`'s list in the Overlay
+    Manager, the image overlay outlines (`ImageOverlay`,
+    `GLImageOverlay`), `GRGDeepMapItemQuery` for clicks, and MCIA GRGs
+    (`MCIA_GRG`, `MCIAGRGMapOverlay`);
   - `ImportTilesetResolver` into `layers/`;
   - `ImportKMZPackageResolver`, for KMZs holding more than one kind of
     data.
@@ -730,13 +753,38 @@ Added 2026-12-07 (owner). 5.5's `hashtags` (about 3,400 lines).
 - Gates: a tagged marker found by its tag; an imported package's items
   carrying its tags.
 
+#### G4.17, drawing tools
+
+Added 2026-12-07 (owner). The rest of 5.5's `drawing` (about 17,300
+lines with G4.5d's part) and `editableShapes` (about 6,300), after
+G4.5d. Best built before G4.8's exports, which carry shapes.
+
+- **a `g4/drawing-toolbar`.** `DrawingToolsToolbar` and
+  `DrawingPreferences`; the creation tools (`ShapeCreationTool`,
+  `CircleCreationTool`, `DrawingEllipseCreationTool`,
+  `DrawingRectangleCreationTool`) and freehand
+  (`TelestrationTool`).
+- **b `g4/shape-edit`.** The edit tools (`ShapeEditTool`,
+  `DrawingCircleEditTool`, `DrawingEllipseEditTool`,
+  `DrawingRectangleEditTool`) over `editableShapes`' handles, and the
+  details views made editable (name, colour, fill, line style, centre,
+  radii, labels).
+- **c `g4/tactical-graphics`.** `drawing/milsym`: tactical graphics and
+  markers drawn with the 2525 renderer G3.9 uses, their palette and
+  details. Range and bearing details (`ShapeMsdDetailHandler`).
+- **d `g4/bpha`.** 5.5's `bpha`: the Battle Position Holding Area
+  rectangle and its grid.
+- Gates: a drawn shape's pixels and its CoT; an edit kept across a
+  relaunch; a tactical graphic's pixels.
+
 #### The exit
 
 - **a `g4/exit-fixtures`.** One file per resolver, plus a mission
   package that holds one of each (§Fixtures), checked in with
   their licences. From G4.9–G4.13: an imagery source file, a 3D model,
   a WFS config, a rubbersheet image and a recorded track; from
-  G4.14–G4.16, a marker with an attachment and a tagged marker.
+  G4.14–G4.16, a marker with an attachment and a tagged marker; a CoT
+  file with each shape type and a KML imported as shapes.
 - **b `g4/exit-reference`.** ATAK-CIV 5.5.1.10 built from the pin. The
   owner adds an Android emulator to VMPal (File › Add Phone or Tablet…,
   which only the owner can do). A script installs ATAK there with

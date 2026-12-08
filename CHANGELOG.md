@@ -225,6 +225,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   need (G4.14), the TAK.gov link for synced map sources (G4.15),
   hashtags (G4.16), vehicle shapes (G4.12), and Image Capture and FTP
   upload (G4.8).
+- The G4 plan also gains drawing shapes: shapes received by CoT
+  (G4.5d), KML imported as shapes (G4.2d), the drawing tools (G4.17);
+  and 5.5's GRG overlay (G4.7a).
 - Multi-Select in the Overlay Manager first asks for the action, as ATAK
   5.5's "Choose Multi-Select Action" does: Edit Features (G4.2c3) or
   Delete.
