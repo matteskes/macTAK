@@ -113,11 +113,6 @@ public final class FileOverlays: ObservableObject {
     public weak var geoPackages: GeoPackageImporter?
     /// The imports waiting for their parse, by path: their options and notice.
     private var pending: [String: (options: ImportOptions, notice: String)] = [:]
-    private var nextNotice = 1
-    private func reserveNotice() -> String {
-        defer { nextNotice += 1 }
-        return "overlay-import-\(nextNotice)"
-    }
     /// Bumped when the store changes: the Overlay Manager rebuilds.
     @Published public private(set) var revision = 0
 
@@ -180,7 +175,7 @@ public final class FileOverlays: ObservableObject {
     /// a file it has and parses it again; `poll` hears how it went.
     func importData(_ uri: URL, source: SpatialDbContentSource, options: ImportOptions) -> ImportResult {
         guard uri.isFileURL, let engine else { return .failure }
-        let path = uri.path, notice = reserveNotice()
+        let path = uri.path, notice = NotificationUtil.reserveNotifyId()
         if options.showNotifications {
             notifier?.post(id: notice, title: "Starting Import: \(uri.lastPathComponent)", message: nil,
                            tone: .blue, zoomTo: nil)
@@ -213,7 +208,7 @@ public final class FileOverlays: ObservableObject {
         let name = URL(fileURLWithPath: path).lastPathComponent
         if !ok {
             // processFile's notifyUserOfError
-            notifier?.post(id: reserveNotice(), title: "Error processing file: \(name)",
+            notifier?.post(id: SpatialDbContentSource.getNotificationId(), title: "Error processing file: \(name)",
                            message: "Failed to parse \(name)", tone: .white, zoomTo: nil)
         }
         guard imported, let import_ = pending.removeValue(forKey: path) else { return }
