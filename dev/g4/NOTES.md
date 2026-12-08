@@ -181,7 +181,12 @@ the app.
 | G4.5 | CoT files; mission packages, import and export | a CoT file's marker on the map; an export → import round trip in CI |
 | G4.6 | user icon sets, with 5.5's five default sets | an icon-set point's pixels (CI) |
 | G4.7 | the rest of 5.5's resolvers: imagery (layers, with vector MBTiles, GRG, tilesets, KMZ packages), JPEG and video, TXT/XML, contact CSV, SQLite, JSON prefs, support info, APK and INFZ | a test per resolver; an imagery pixel gate; a JPEG's point on the map |
-| G4.8 | export: 5.5's `ExporterManager` and the Overlay Manager's multi-select Export to KML, KMZ, SHP, GPX and mission packages | export → import round trips per format (CI) |
+| G4.8 | export: 5.5's `ExporterManager` and the Overlay Manager's multi-select Export to KML, KMZ, SHP, GPX and mission packages; the media and video exporters; Tile Capture | export → import round trips per format (CI); a captured area's pixels |
+| G4.9 | Map Layers: imagery choice, online sources (WMS, WMTS), Download and Cache, transparency, outlines; the whole Map Controls group | a chosen layer's pixels; an online source from a local server; a cached area drawn offline |
+| G4.10 | 3D models (files and streaming mesh services) and WFS | a model's pixels; a WFS layer from a local server |
+| G4.11 | route tools: navigation and cues, the planner framework, route-around regions, embedded routes, draw mode, whole-line drag, dimming | a scripted self reaching each checkpoint with 5.5's cues; a route-around region in a planner's request |
+| G4.12 | rubbersheeting: images and models fitted by hand, exported as GRG or OBJ | a fitted image's pixels; an export → import round trip |
+| G4.13 | track history: breadcrumbs, the Track History tool, export, server tracks | a recorded track's points; an export → import round trip; server tracks from a local server |
 | Exit | `make g4-exit`: the fixture set imported from a clean start, compared with ATAK 5.5 running in an Android emulator | overlays, items and elevation match 5.5's for the same files; the owner watches |
 
 ### The PRs
@@ -544,12 +549,122 @@ Each resolver is ported with its matching rules and destination, in
     `SHPExportMarshal` and `GPXExportMarshal` (over `OGRExportMarshal`),
     plus `MissionPackageExportMarshal`, which shares G4.5c's builder.
   - Gate: an export → import round trip per format (CI).
+- **b `g4/export-media`.** Added 2026-12-07 (owner): the two exporters
+  5.5 registers outside `WktMapComponent`, `AttachmentExportMarshal`
+  ("Media", `CoTInfoMapComponent`) and `VideoExportMarshal` ("Video",
+  `VideoMapComponent`, over G4.7b's video aliases). Gate: an exported
+  attachment and video alias found in the result.
+- **c `g4/tile-capture`.** Added 2026-12-07 (owner): 5.5's
+  `tilecapture` (about 3,000 lines): `TileCapture` and its task over the
+  tile readers (GDAL, mobile, native, mosaic, multi-layer), and
+  `ImageryCaptureDialog` with its post-processing of imagery and map
+  items for a drawn area. Gate: a captured area's pixels against the
+  source imagery's.
+
+#### G4.9, Map Layers
+
+Added 2026-12-07 (owner). 5.5's `layers` (about 15,000 lines). macTAK's
+basemaps come only from the launch config today, and G4.7a's imported
+imagery needs 5.5's chooser.
+
+- **a `g4/map-layers`.** `LayersManager`, `LayersManagerView` and the
+  Mobile, Native and Favorites lists (`MobileLayerSelectionAdapter`,
+  `NativeLayerSelectionAdapter`, `favorites`), `LayerZOrderControl`,
+  the scanners that find imagery (`ScanLayersService`, `ImageryScanner`),
+  transparency, outlines (`GLLayerOutlinesLayer`) and zoom to layer, as
+  SwiftUI over the facade.
+- **b `g4/online-layers`.** Online sources: 5.5's mobile source files
+  and `OnlineLayersManagerView`, WMS and WMTS servers
+  (`WMSPreferenceFragment`, `ExternalLayerDataImporter`), and Download
+  and Cache (`OnlineLayersDownloadManager`, `LayerDownloader`,
+  `wms/DownloadAndCacheService`) with `RegionShapeTool`'s area. HTTPS
+  certificates are checked, as for remote import.
+- **c `g4/map-controls`.** The whole `MapControlsOverlay` group:
+  illumination (`IlluminationDialog`), imagery transparency and
+  scaling, feature center labels, lollipops, legacy altitude rendering,
+  stars, and G4.4f's nadir toggle (which lands first, if G4.4f does).
+- Gates: a chosen layer's pixels; an online source served by a local
+  test server; an area downloaded, then drawn with the server stopped.
+
+#### G4.10, 3D models and WFS
+
+Added 2026-12-07 (owner). Both are importers 5.5's app adds itself
+(`addImporterClass`), outside `GetKernelSorters`' list.
+
+- **a `g4/models`.** `model` (about 8,200 lines): `ModelImporter`,
+  `ModelMarshal`, `ModelContentHandler` and `ModelContentResolver`, the
+  Overlay Manager's Models entries and `ModelDetailsDropdownReceiver`,
+  drawn by the engine's model layer (in macTAK's build, unused so far).
+  5.5's detailed viewer (`viewer/`) is Android GL; ported as SceneKit
+  only if the engine's layer can't show it.
+- **b `g4/streaming-mesh`.** `StreamingMeshServiceImportUtil` and
+  `Cesium3DTilesServiceQuery`: streaming mesh services (Cesium 3D Tiles)
+  imported from their config.
+- **c `g4/wfs`.** `wfs` (about 870 lines): `WFSImporter`, `WFSMarshal`
+  and `WFSManager`, a WFS config into a feature layer.
+- Gates: a model's pixels; a 3D Tiles set and a WFS layer, each served
+  by a local test server.
+
+#### G4.11, route tools
+
+Added 2026-12-07 (owner): the "route tools" G4's roadmap entry names,
+and what G3.10 left out.
+
+- **a `g4/route-navigation`.** `RouteNavigator`,
+  `RouteNavigatorEngine` and `RouteNavigationManager` (about 2,800
+  lines), `NavigationInstrumentPanel` (about 1,100), and `routes/nav`
+  (about 2,500): cues and their expansion, feedback, zoom and scene
+  services, objective pairing, reroute. Driven by self (G3.4b). Likely
+  two PRs, the engine and the panel.
+- **b `g4/route-planners`.** `RoutePlannerManager`,
+  `RoutePlannerInterface2` and `ManualRoutePlannerInterface2`, the
+  options view, and route-around regions (`routes/routearound`, about
+  1,000 lines). 5.5 registers no planner itself; plugins do, so this
+  ports the framework and its UI.
+- **c `g4/route-extras`.** Routes embedded in markers (`_route`,
+  `MarkerIncludedRouteDetailHandler`), draw mode, dragging a whole line,
+  and dimming the other routes while one is edited.
+- Gates: a scripted self moving along a route reaches each checkpoint
+  with 5.5's cues; a route-around region's area in a test planner's
+  request; an embedded route's round trip through CoT.
+- 5.5's `navigation` package is the nav buttons and tool loadouts, not
+  route navigation; it isn't part of G4.11.
+
+#### G4.12, rubbersheeting
+
+Added 2026-12-07 (owner). 5.5's `rubbersheet` (about 7,600 lines),
+after G4.10, whose model loading it uses.
+
+- **`g4/rubbersheet`.** `RubberSheetManager`, `RubberImage` and
+  `RubberModel` with their GL renderers, the edit tools
+  (`RubberSheetEditTool`, `RubberModelEditTool`), the Overlay Manager
+  entry with its Import button, the image and model drop-downs, and
+  export (`ExportGRGTask`, `ExportOBJTask`). Likely two PRs, images
+  then models.
+- Gates: a fitted image's pixels; a GRG export → import round trip.
+
+#### G4.13, track history
+
+Added 2026-12-07 (owner). 5.5's `track` (about 12,800 lines).
+
+- **a `g4/breadcrumbs`.** `BreadcrumbReceiver`, `CrumbDatabase` and
+  `TrackPolyline`: self's track recorded by default
+  (`toggle_log_tracks`), `track_infinite`, `track_prefix`.
+- **b `g4/track-history`.** `TrackHistoryDropDown` and its views: the
+  list, search and details, tracks drawn on the map.
+- **c `g4/track-export`.** `ExportTrackHistoryTask` and
+  `TrackExportDialog`: KML, KMZ, GPX and CSV.
+- **d `g4/server-tracks`.** `QueryUserTracksOperation` and
+  `PostUserTracksOperation` against a TAK Server, certificates checked.
+- Gates: a recorded track's points; an export → import round trip; a
+  server's track history from a local test server.
 
 #### The exit
 
 - **a `g4/exit-fixtures`.** One file per resolver, plus a mission
   package that holds one of each (§Fixtures), checked in with
-  their licences.
+  their licences. From G4.9–G4.13: an imagery source file, a 3D model,
+  a WFS config, a rubbersheet image and a recorded track.
 - **b `g4/exit-reference`.** ATAK-CIV 5.5.1.10 built from the pin. The
   owner adds an Android emulator to VMPal (File › Add Phone or Tablet…,
   which only the owner can do). A script installs ATAK there with

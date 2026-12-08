@@ -216,6 +216,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   contour lines, with 5.5's three-tab viewshed tool. G4.4g is the route
   elevation profile: the chart, seeker, totals, self on the route, and
   viewshed and line of sight from the seeker.
+- The G4 plan also gains G4.9–G4.13 and more of G4.8 from ATAK 5.5:
+  Map Layers with the whole Map Controls group (G4.9); 3D models and
+  WFS (G4.10); route tools, including route navigation (G4.11);
+  rubbersheeting (G4.12); track history (G4.13); and Tile Capture with
+  the media and video exporters (G4.8).
 - Multi-Select in the Overlay Manager first asks for the action, as ATAK
   5.5's "Choose Multi-Select Action" does: Edit Features (G4.2c3) or
   Delete.
