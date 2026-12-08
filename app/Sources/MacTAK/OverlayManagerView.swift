@@ -269,13 +269,13 @@ final class OverlayManagerModel: ObservableObject {
     func icon(_ node: OverlayTree.Node) -> (uri: String, color: UInt32?)? {
         if let entry = node.packageEntry, entry.isFile || entry.item == nil {
             return (node.icon ?? OverlayTree.drawable(entry.isFile ? "ic_file" : "generic"),
-                    node.iconColor.flatMap(AndroidColor.parse))
+                    node.iconColor.flatMap(AndroidColor.parseColor))
         }
         if let row = node.remote {
             return row.valid ? (OverlayTree.drawable("importmgr_status"), row.downloaded ? 0xFF00_C000 : 0xFFE0_0000) : nil
         }
         guard let item = node.item else {
-            return node.icon.map { ($0, node.iconColor.flatMap(AndroidColor.parse)) }
+            return node.icon.map { ($0, node.iconColor.flatMap(AndroidColor.parseColor)) }
         }
         switch item.type {
         case RangeBearingEvent.type:
@@ -667,30 +667,6 @@ final class OverlayManagerModel: ObservableObject {
         } catch {
             sendFailure = "\(error)"
         }
-    }
-}
-
-/// Android's Color.parseColor, for the overlays' iconColor: #RRGGBB,
-/// #AARRGGBB or one of its names.
-enum AndroidColor {
-    static let names: [String: UInt32] = [
-        "black": 0xFF00_0000, "darkgray": 0xFF44_4444, "gray": 0xFF88_8888, "lightgray": 0xFFCC_CCCC,
-        "white": 0xFFFF_FFFF, "red": 0xFFFF_0000, "green": 0xFF00_FF00, "blue": 0xFF00_00FF,
-        "yellow": 0xFFFF_FF00, "cyan": 0xFF00_FFFF, "magenta": 0xFFFF_00FF, "aqua": 0xFF00_FFFF,
-        "fuchsia": 0xFFFF_00FF, "darkgrey": 0xFF44_4444, "grey": 0xFF88_8888, "lightgrey": 0xFFCC_CCCC,
-        "lime": 0xFF00_FF00, "maroon": 0xFF80_0000, "navy": 0xFF00_0080, "olive": 0xFF80_8000,
-        "purple": 0xFF80_0080, "silver": 0xFFC0_C0C0, "teal": 0xFF00_8080,
-    ]
-
-    static func parse(_ s: String) -> UInt32? {
-        if s.hasPrefix("#"), let v = UInt32(s.dropFirst(), radix: 16) {
-            switch s.count {
-            case 7: return 0xFF00_0000 | v
-            case 9: return v
-            default: return nil
-            }
-        }
-        return names[s.lowercased()]
     }
 }
 

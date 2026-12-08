@@ -329,6 +329,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A contact on a team ATAK 5.5 doesn't list ("DarkGrey", "lightgrey",
+  or a colour code such as "#FF123456") drew white; 5.5 reads it with
+  Android's `Color.parseColor`, as macTAK now does. The marker colours
+  and the Overlay Manager's icon tints share one port of `parseColor`
+  (`AndroidColor`, in MacTAKCot), where each had its own and the
+  marker's knew only 12 of Android's 23 names and no codes (smell audit
+  S4).
 - An option-drag held upward tilted the camera past the horizon, and the
   map's imagery disappeared and did not come back on tilting down (#336).
   The drag now stops at ATAK 5.5's tilt limits (`MapView`'s 0 and 75

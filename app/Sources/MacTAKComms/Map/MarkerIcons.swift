@@ -66,8 +66,9 @@ public enum MarkerIcons {
     /// A stale non-contact marker's tint (Color.DKGRAY).
     public static let staleMarker: UInt32 = 0xFF44_4444
 
-    /// 5.5's teamToColor: the team colours, and Android's colour names for
-    /// any other team; anything unknown is white.
+    /// 5.5's teamToColor: the team colours, and Color.parseColor for any
+    /// other team (one of Android's names or a # code); anything it can't
+    /// read is white.
     public static func teamColor(_ team: String?) -> UInt32 {
         switch team?.lowercased() {
         case "orange": 0xFFFF_7700
@@ -84,19 +85,9 @@ public enum MarkerIcons {
         case "magenta": 0xFFFF_00FF
         case "yellow", "rad sensor": 0xFFFF_FF00
         case "pink": 0xFFFF_1493
-        case let name?: androidColor(name) ?? white
+        case let name?: AndroidColor.parseColor(name) ?? white
         case nil: white
         }
-    }
-
-    /// Color.parseColor's names, for a team 5.5 doesn't list.
-    private static func androidColor(_ name: String) -> UInt32? {
-        let names: [String: UInt32] = [
-            "black": 0xFF00_0000, "darkgray": 0xFF44_4444, "gray": 0xFF88_8888, "grey": 0xFF88_8888,
-            "lightgray": 0xFFCC_CCCC, "white": 0xFFFF_FFFF, "aqua": 0xFF00_FFFF, "fuchsia": 0xFFFF_00FF,
-            "lime": 0xFF00_FF00, "navy": 0xFF00_0080, "olive": 0xFF80_8000, "silver": 0xFFC0_C0C0,
-        ]
-        return names[name]
     }
 
     /// The role icon 5.5 draws for a contact (Icon2525cIconAdapter: role → file).
