@@ -213,7 +213,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   G4.4e is elevation use: Force DTED Elevation, and Pull Elevation Mode
   with the coordinate entry dialog it needs. G4.4f is the elevation
   overlays: terrain slope, heat map, the nadir toggle, viewshed and
-  contour lines, with 5.5's three-tab viewshed tool.
+  contour lines, with 5.5's three-tab viewshed tool. G4.4g is the route
+  elevation profile: the chart, seeker, totals, self on the route, and
+  viewshed and line of sight from the seeker.
 - Multi-Select in the Overlay Manager first asks for the action, as ATAK
   5.5's "Choose Multi-Select Action" does: Edit Features (G4.2c3) or
   Delete.

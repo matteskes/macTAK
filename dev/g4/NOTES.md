@@ -177,7 +177,7 @@ the app.
 | **G4.1** | the import pipeline: the overlay store behind the facade, the resolver port, the Import Manager with 5.5's four sources | a fixture imported at runtime draws, survives a relaunch, and is gone when removed (CI pixel gate); resolver rule tests; hand check |
 | G4.2 | OGR overlays: KML/KMZ, GPX (with GPX routes), SHP(Z), GeoJSON(Z), GML(Z); GeoPackage; feature details and editing | a pixel gate per format family; `make test-gdal-network` over the import path |
 | G4.3 | FalconView DRW and LPT | a pixel gate |
-| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5; DTED streaming and the Elevation Downloader; tiled terrain, the Elevation Manager and DTED outlines; elevation use (Force DTED, Pull Elevation, coordinate entry); elevation overlays (slope, heat map, nadir toggle, viewshed, contours) | elevation at a point after import; the MVT resolvers' parse answers as in 5.5; a streamed cell's and a tiled terrain source's height at a point; a forced-DTED point; a pixel gate and the frame gate per overlay |
+| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5; DTED streaming and the Elevation Downloader; tiled terrain, the Elevation Manager and DTED outlines; elevation use (Force DTED, Pull Elevation, coordinate entry); elevation overlays (slope, heat map, nadir toggle, viewshed, contours); the route elevation profile | elevation at a point after import; the MVT resolvers' parse answers as in 5.5; a streamed cell's and a tiled terrain source's height at a point; a forced-DTED point; a pixel gate and the frame gate per overlay; a route profile's heights and totals |
 | G4.5 | CoT files; mission packages, import and export | a CoT file's marker on the map; an export → import round trip in CI |
 | G4.6 | user icon sets, with 5.5's five default sets | an icon-set point's pixels (CI) |
 | G4.7 | the rest of 5.5's resolvers: imagery (layers, with vector MBTiles, GRG, tilesets, KMZ packages), JPEG and video, TXT/XML, contact CSV, SQLite, JSON prefs, support info, APK and INFZ | a test per resolver; an imagery pixel gate; a JPEG's point on the map |
@@ -402,8 +402,7 @@ behind the facade. Gate: a pixel gate.
     three tabs, Heatmap, Viewshed and Contour Lines; the viewshed list;
     `ViewshedPointSelector` over the map click handling the Point
     Dropper uses; marker details' "Show Viewshed". 5.5's link from the
-    route elevation graph waits on that graph, which macTAK lacks and
-    no milestone plans yet.
+    route elevation profile comes with G4.4g (g4).
   - **f5, contour lines.** `viewshed/ContourLinesOverlay`, behind the
     tool's Contour Lines tab: lines built from the elevation with GDAL's
     `ContourGenerate`, drawn as polylines in their own group. First
@@ -416,6 +415,38 @@ behind the facade. Gate: a pixel gate.
     overlay is held to the 16.7 ms p95 frame gate on ANGLE (trap #77's
     stack): the slope and heat map shade the terrain on the GPU every
     frame; viewshed computes off the GL thread and draws a texture.
+- **g `g4/route-elevation`.** Added 2026-12-07 (owner): 5.5's route
+  elevation profile, `routes/elevation` (about 4,100 lines; the
+  services and model about 1,200, the rest Android UI over
+  achartengine). After G4.4f, as g4 needs its viewshed renderer.
+  - **g1, the profile data.** `RouteElevationService`,
+    `AnalyticsElevationService` and the model (`RouteData`,
+    `SegmentData`, `ControlPointData`, `UnitConverter`) ported to Swift
+    in `MacTAKComms`: 5.5's step, a point every 30 ft and at most 1,000
+    (`computeRelativeFrequency`); heights from one bulk
+    `ElevationManager.getElevation` query, through a new bridge call
+    (the bridge only asks one point at a time today); processing off the
+    main thread and cancellable, as `ProcessRouteThread`; the
+    `elevProfileInterpolateAlt` setting.
+  - **g2, the screen.** "Elevation Profile" in Route Details, as 5.5's
+    `RoutePlannerView` button; the chart, in Swift Charts (part of
+    macOS, so no new dependency), distance against height with the
+    checkpoints marked; the seeker bar; the totals panel (Total Dist.,
+    Max Alt., Min Alt., Gain, Loss, Max Slope); units and MSL/HAE from
+    `alt_unit_pref`, `alt_display_pref`, `rab_rng_units_pref`.
+  - **g3, seeker and self.** `SeekerMarker` on the map as the seeker
+    moves, with its MGRS, MSL and gain/slope readout and
+    `elevProfileCenterOnSeeker`; self on the profile as `SelfPresenter`
+    does it, recomputed every 2 s or after 10 m.
+  - **g4, viewshed and line of sight.** The analysis panel's viewshed
+    from the seeker (height above path, radius, circular, seen and
+    unseen intensity, adjust together) over G4.4f's renderer, and the
+    chart's line of sight (`elevation_chart_lineofsight_visible`).
+  - Gates: a route across the 3DEP fixture, where each sampled height
+    equals the elevation at that point and the totals match values
+    worked out from the same samples; moving the seeker puts its marker
+    on the matching route point; a viewshed from the seeker matches one
+    placed on that point directly.
 
 #### G4.5, CoT and mission packages
 
