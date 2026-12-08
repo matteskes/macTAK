@@ -60,6 +60,38 @@ final class SelfDetailsTests: XCTestCase {
         XCTAssertEqual(SelfDetails(settings: settings, uid: "u").callsign, "PACKAGE-1", "locationCallsign wins")
     }
 
+    /// G3.2f: a preference link's values go through the rules a launch
+    /// reads them by, all of them before anything is saved or told.
+    func testTakesALinksPreferences() {
+        let settings = MemorySettings()
+        let details = SelfDetails(settings: settings, uid: "u")
+        var told = 0
+        details.onChange = { _ in told += 1 }
+
+        details.take([
+            TakLink.Preference(key: "locationCallsign", value: .string("VIPER-2")),
+            TakLink.Preference(key: "locationTeam", value: .string("Puce")),
+            TakLink.Preference(key: "customRoleUseTypeIcon", value: .boolean(true)),
+            TakLink.Preference(key: "constantReportingRateReliable", value: .integer(7)),
+            TakLink.Preference(key: "mactak.servers", value: .string("[]")),
+        ])
+
+        XCTAssertEqual(details.callsign, "VIPER-2")
+        XCTAssertEqual(details.team, "Pink", "ensureValidGroup, as on load")
+        XCTAssertTrue(details.useTypeIcon)
+        XCTAssertEqual(details.reporting.constantReliable, 7)
+        XCTAssertEqual(settings.string(forKey: "locationCallsign"), "VIPER-2")
+        XCTAssertEqual(settings.string(forKey: "locationTeam"), "Pink")
+        XCTAssertNil(settings.string(forKey: "mactak.servers"), "a key that isn't kept here is never written")
+        XCTAssertEqual(told, 1, "told once, after all of them")
+        XCTAssertTrue(SelfDetails.keeps("atakRoleType"))
+        XCTAssertFalse(SelfDetails.keeps("bestDeviceUID"), "the uid is the device's, never a preference")
+        let split = SelfDetails.sort([.init(key: "locationTeam", value: .string("Red")),
+                                      .init(key: "repoStartupSync", value: .boolean(true))])
+        XCTAssertEqual(split.kept.map(\.key), ["locationTeam"])
+        XCTAssertEqual(split.unused.map(\.key), ["repoStartupSync"])
+    }
+
     func testAppliesToTheSelfEvent() {
         let details = SelfDetails(settings: MemorySettings(), uid: "u")
         details.customRole = "Combat Lifesaver"

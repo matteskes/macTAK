@@ -16,7 +16,7 @@ G0–G3 are closed: the engine builds natively, talks CoT headless, renders the 
 
 ## Features in the app today (G3)
 
-- **Servers and identity** — TAK servers over TCP, TLS with client certificates, or QUIC; certificates in the macOS Keychain; ATAK data-package import; certificate enrollment by username and password with the device profile fetched; TAK Server Quick Connect. Every connection uses commo's OpenSSL 3.
+- **Servers and identity** — TAK servers over TCP, TLS with client certificates, or QUIC; certificates in the macOS Keychain; ATAK data-package import; certificate enrollment by username and password with the device profile fetched; TAK Server Quick Connect; `tak://` enroll and preference links, as a TAK Portal makes them. Every connection uses commo's OpenSSL 3.
 - **Mesh networking** — no server needed: SA and chat on ATAK's multicast groups and direct TCP, on every network interface, on by default as in ATAK.
 - **SA** — the self-SA goes out at ATAK 5.5's `ReportingRate` pace, from CoreLocation or a placed position; a Contacts sidebar lists everyone heard, stale-greyed on ATAK's timing; a My Details sheet sets callsign, team, role and the rest under ATAK's preference keys.
 - **GeoChat** — All Chat Rooms, team, role, user-made group and one-to-one rooms, delivered and read receipts, history in SQLite, in a Messages-style Chat window.

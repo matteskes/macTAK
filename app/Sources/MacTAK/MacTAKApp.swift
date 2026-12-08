@@ -8,7 +8,9 @@
 // inspector) and the Overlay Manager (G3.11: the map's items by kind, shown
 // or hidden; the range and bearing lines are listed there). File › Import…
 // is 5.5's Import Manager (G4.1c): imported files go into the file
-// overlays, which the Overlay Manager lists under File Overlays.
+// overlays, which the Overlay Manager lists under File Overlays. A tak://
+// link opened with the app (a TAK Portal's enroll or preference link) is
+// asked about over the map (G3.2f, TakLinks).
 //
 // `--settings-suite NAME` keeps this copy's settings (self details,
 // servers, mesh) in the defaults suite NAME instead of the app's own, its
@@ -58,6 +60,7 @@ struct MacTAKApp: App {
                 .modifier(ImportCancelledAlert(manager: delegate.importManager))
                 .modifier(NetworkResourcesUIModifier(presenter: delegate.networkUI))
                 .modifier(OptionalDataPackagesDialogs(ui: delegate.dataPackagesUI))
+                .modifier(TakLinkDialogs(links: delegate.links))
                 .frame(minWidth: 720, minHeight: 480)
         }
         .defaultSize(width: 1200, height: 800)
@@ -108,6 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The servers, their certificates in the login keychain (G3.2), and
     /// the commo client the mesh shares.
     let connections: ServerConnections
+    /// The tak:// links opened with the app, asked about over the map (G3.2f).
+    let links: TakLinks
     /// The room the Chat window shows.
     let chatSelection = ChatSelection()
     /// How positions and altitudes show (G3.6b), and the geoid for MSL.
@@ -279,6 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         connections = ServerConnections(settings: settings, identities: .login, me: me, mesh: mesh,
                                         chatStore: chatStore, mapItemStore: mapItemStore)
+        links = TakLinks(connections: connections, details: details)
         connections.overlays.files = host.fileOverlays
         connections.overlays.geoPackages = host.geoPackages
         connections.overlays.resources = networkResources
@@ -434,6 +440,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSLog("macTAK: commo didn't start: \(error)")
         }
         if let exitScript { runExit(exitScript) }
+    }
+
+    /// The tak:// links macOS opens with the app (Info.plist's
+    /// CFBundleURLTypes), a launch by one included.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { links.open(url) }
     }
 
     /// The exit run: the script, then the map fitted to the two points
