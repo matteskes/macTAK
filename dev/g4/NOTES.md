@@ -2130,6 +2130,42 @@ up must stop at 5.5's maximum, and the same steps down must bring the tilt
 back to 0 with ground under the centre. On main it fails (the camera ends
 at 150 degrees); with the fix it stops at 75.
 
+## #340 diagnostics (`g4/dted-flake-diagnostics`)
+
+**The flake:** `dted.sh`'s live leg sometimes ends with the terrain mesh
+flat (ray casts at -0.00 m, ground 517 m) though the watcher reported the
+new cell (#340). It has never failed locally; four CI failures so far, on
+unrelated PRs. Reading the engine ruled out the wrappers' listener
+forwarding, bounds filtering, DTED caching, the tile scheduler's stale
+stamps and wake-ups, overlapping refreshes and runner speed. The listener
+count ("1 listener") is the same in passing runs, so it does not show the
+renderer was subscribed.
+
+**What a failing run now prints** (`render-smoke: #340:` lines, before
+teardown, only when the terrain check fails on a leg with `--add-dted`):
+
+- the frame the cell was copied, the frame the watcher reported it, and
+  the terrain version (`GLMapView.getTerrainVersion`) at the report and at
+  the end, with the frame it last changed;
+- the renderer's own source (`ElevationSourceControl.getElevationSource`)
+  queried at the frame's centre at tile levels 8, 12 and 14: chunks found
+  and the height.
+
+**Reading it:** the source has the cell's height but the version never
+moved after the report: the change did not reach the renderer, or it was
+dropped. The version moved but the mesh is flat: the tiles were rebuilt
+from stale data. No chunks: the renderer's source does not see the cell.
+
+**Checked:** with `AtakDted` not delivering the change (a local A/B, not
+committed) the leg fails as on CI and prints the version stuck after the
+report and the cascade giving 517.73 m at every level. A plain run prints
+no `#340` line.
+
+**Trap, found on the way:** the harness stops the elevation handler and
+releases the view before exiting, so anything that reads the renderer's
+source after that sees the engine's default (`getElevationSource` returns
+null for it). Read it before teardown.
+
 ## Traps
 
 - **1 — one feature renderer deleted another's still-mapped buffers**

@@ -45,7 +45,7 @@ HEIGHT="37.79,-122.45,550,msl"
 render() {
   bash "$ROOT/dev/g2/render/run.sh" --size 256x256 --at 37.79,-122.45 --res 20 --tilt 45 "$@" > "$LOG" 2>&1
 }
-show() { grep -E '^render-smoke: (height|terrain|DTED|PASS|FAIL)' "$LOG" | sed 's/^/    /' || true; }
+show() { grep -E '^render-smoke: (height|terrain|DTED|#340|PASS|FAIL)' "$LOG" | sed 's/^/    /' || true; }
 
 status=0
 # leg NAME WANT ARGS... : render a fresh ATAK directory with ARGS; WANT 0

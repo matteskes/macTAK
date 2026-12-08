@@ -2,7 +2,12 @@ package mactak.render;
 
 import com.atakmap.coremap.maps.coords.GeoPoint;
 import com.atakmap.map.MapRenderer3;
+import com.atakmap.map.elevation.ElevationChunk;
 import com.atakmap.map.elevation.ElevationManager;
+import com.atakmap.map.elevation.ElevationSource;
+import com.atakmap.map.layer.control.ElevationSourceControl;
+import com.atakmap.map.layer.feature.geometry.Point;
+import com.atakmap.map.layer.raster.osm.OSMUtils;
 import com.atakmap.math.PointD;
 
 import java.util.Locale;
@@ -113,6 +118,50 @@ final class ElevationChecks {
     /** {@link #terrainDrawn} without printing: the render loop polls it until the tiles land. */
     static boolean terrainUnderRays(MapRenderer3 renderer, int w, int h) {
         return terrainCheck(null, renderer, w, h, false);
+    }
+
+    /**
+     * #340 diagnostic: what the terrain renderer's own elevation source
+     * gives under the frame's centre, queried at three tile levels'
+     * resolutions. Data here with the mesh still flat means the tiles were
+     * not rebuilt; no data means the renderer's source can't see the cell.
+     */
+    static void reportRendererSource(String tag, MapRenderer3 renderer, ElevationSourceControl control, int w, int h) {
+        final GeoPoint at = GeoPoint.createMutable();
+        renderer.inverse(new PointD(w / 2d, h / 2d), at, MapRenderer3.InverseMode.RayCast, 0,
+                MapRenderer3.DisplayOrigin.UpperLeft);
+        final ElevationSource source = control == null ? null : control.getElevationSource();
+        if (source == null) {
+            System.out.println(tag + ": #340: the renderer has no elevation source set");
+            return;
+        }
+        final StringBuilder levels = new StringBuilder();
+        for (int level : new int[] { 8, 12, 14 })
+            levels.append(", level ").append(level).append(": ")
+                    .append(sample(source, at.getLatitude(), at.getLongitude(), level));
+        System.out.printf(Locale.US, "%s: #340: the renderer's source \"%s\" at (%.5f, %.5f)%s%n",
+                tag, source.getName(), at.getLatitude(), at.getLongitude(), levels);
+    }
+
+    /** One point queried from {@code source} at tile {@code level}'s resolution: chunks found and the first height. */
+    private static String sample(ElevationSource source, double lat, double lng, int level) {
+        final ElevationSource.QueryParameters params = new ElevationSource.QueryParameters();
+        params.spatialFilter = new Point(lng, lat);
+        params.targetResolution = OSMUtils.mapnikTileResolution(level);
+        int chunks = 0;
+        double height = Double.NaN;
+        final ElevationSource.Cursor cursor = source.query(params);
+        try {
+            while (cursor.moveToNext()) {
+                chunks++;
+                final ElevationChunk chunk = cursor.get();
+                if (chunk != null && Double.isNaN(height))
+                    height = chunk.sample(lat, lng);
+            }
+        } finally {
+            cursor.close();
+        }
+        return String.format(Locale.US, "%d chunk(s), %.2f m", chunks, height);
     }
 
     private static boolean terrainCheck(String tag, MapRenderer3 renderer, int w, int h, boolean report) {

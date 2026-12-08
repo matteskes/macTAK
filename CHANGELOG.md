@@ -204,6 +204,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `dted.sh`'s live leg now reports more when its terrain stays flat (#340,
+  test-only). It prints the frames where the new cell landed and where
+  the watcher reported it, the terrain version at that report and at the
+  end, and what the renderer's own elevation source gives at the frame's
+  centre at three tile levels. Passing runs print nothing new.
 - Multi-Select in the Overlay Manager first asks for the action, as ATAK
   5.5's "Choose Multi-Select Action" does: Edit Features (G4.2c3) or
   Delete.

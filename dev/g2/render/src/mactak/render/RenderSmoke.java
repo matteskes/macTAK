@@ -603,6 +603,10 @@ public final class RenderSmoke {
         long cap = System.currentTimeMillis() + (hasContent ? Math.max(settleMs * 5, 15000) : 0)
                 + (dtedAdds.isEmpty() ? 0 : settleMs + 40000);
         boolean dtedCopied = dtedAdds.isEmpty();
+        // #340 diagnostic: when the cell landed and the watcher reported it,
+        // and whether the terrain's version moved after that
+        int dtedCopiedFrame = -1, dtedReportFrame = -1, terrainVersionAtReport = -1, lastTerrainChangeFrame = -1;
+        int terrainVersion = view.getTerrainVersion();
         boolean contentSeen = !hasContent;
         for (int i = 0; i < frames || System.currentTimeMillis() < deadline
                 || (!contentSeen && System.currentTimeMillis() < cap); i++) {
@@ -612,6 +616,7 @@ public final class RenderSmoke {
             if (!dtedCopied && System.currentTimeMillis() >= deadline) {
                 for (String[] add : dtedAdds) copyDted(new File(add[0]), new File(new File(atakDir, AtakDted.DIRECTORY), add[1]));
                 dtedCopied = true;
+                dtedCopiedFrame = rendered;
             }
             if (resizeW > 0 && rendered == 1) {       // mid-run resize (M3.1)
                 if (windowMode) {
@@ -654,6 +659,17 @@ public final class RenderSmoke {
             view.render();
             NativeEgl.finish();
             rendered++;
+            if (!dtedAdds.isEmpty()) {
+                final int v = view.getTerrainVersion();
+                if (v != terrainVersion) {
+                    terrainVersion = v;
+                    lastTerrainChangeFrame = rendered;
+                }
+                if (dtedReportFrame < 0 && atakDted.changes() > 0) {
+                    dtedReportFrame = rendered;
+                    terrainVersionAtReport = v;
+                }
+            }
             if (rendered == 1 && overlays != null) {   // --add-overlay: while the map runs, as the app adds
                 for (String spec : overlayAdds) {
                     final int comma = spec.lastIndexOf(',');
@@ -735,6 +751,15 @@ public final class RenderSmoke {
         final boolean terrainHolds = terrainHeight != null ? terrainHeight.check(view, w, h)
                 : !terrainExpected || ElevationChecks.terrainDrawn(view, w, h);
         final boolean dtedReported = dtedAdds.isEmpty() || atakDted.changes() > 0;
+        // #340: a live leg's flat terrain, while the view still runs
+        if (!terrainHolds && !dtedAdds.isEmpty()) {
+            System.out.println("render-smoke: #340: cell copied at frame " + dtedCopiedFrame
+                    + ", watcher reported at frame " + dtedReportFrame + " of " + frames
+                    + "; terrain version " + terrainVersionAtReport + " at the report, " + terrainVersion
+                    + " at the end, last changed at frame " + lastTerrainChangeFrame);
+            ElevationChecks.reportRendererSource("render-smoke", view,
+                    view.getControl(com.atakmap.map.layer.control.ElevationSourceControl.class), w, h);
+        }
         if (atakDted != null)
             System.out.println("render-smoke: DTED watcher reported " + atakDted.changes() + " change(s)"
                     + (atakDted.changes() > 0 ? " to " + atakDted.listenersReached() + " listener(s)" : ""));
