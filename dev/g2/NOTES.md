@@ -2272,6 +2272,33 @@ With the fixes, `make test-render` (with no `IllegalArgumentException` in
 its log, so the engine's real GL calls stay in bounds), `make test-shell`
 and `make check-gen-gles-shim` pass.
 
+### The descriptor check wakes the toolkit first (2026-12-07, from #305)
+
+On Benjamin Hodgens's Mac the check failed every run, 66 → 67 over the
+20 rounds, in and out of `make test-render`. `lsof` named the extra
+descriptor: the JBR's `jbr/lib/shaders.metallib`, opened when the first
+decode starts the AWT Metal pipeline and held until the process exits.
+It is one file, opened once, so it is not issue 131's leak, which grows
+with every round. Here and on CI the check passes without the warm-up
+(66 → 66 on three runs on 2026-12-07), so the extra open depends on the
+machine; the warm-up is checked against the contributor's report, not
+reproduced here.
+
+`decoderReleasesItsFile` now runs one `decodeOnce` round on its own file,
+`warm.png`, before taking its baseline, and the measured rounds call the
+same helper on the tile, so the two can't drift apart. The warm-up uses a
+separate file so that a leak on a file's first open still shows: with
+the stand-in made to keep each path's first open, a warm-up on the tile
+hid it (67 → 67) and one on `warm.png` caught it (67 → 68). A/B: with
+`recycle()` removed from `decodeOnce` the check fails, 67 → 87;
+restored, 66 → 66.
+
+What any warm-up gives up: a leak that happens only on the very first
+decode in the process looks the same as the `shaders.metallib` open, so
+the check can no longer see it. The baseline is also checked to be
+positive, so an unreadable `/dev/fd` (−1 before and after) fails rather
+than passing without counting.
+
 ## ANGLE from source (2026-11-19, branch `g5/angle-from-source`, issue #139)
 
 Electron 44 and 45's official macOS releases link ANGLE into `Electron

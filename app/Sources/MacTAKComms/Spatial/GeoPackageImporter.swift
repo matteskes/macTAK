@@ -70,7 +70,6 @@ public final class GeoPackageImporter: Importer, ObservableObject {
     public var fit: (([CotPoint]) -> Void)?
     /// The imports waiting for the engine, by path: their options and notice.
     private var pending: [String: (options: ImportOptions, notice: String)] = [:]
-    private var nextNotice = 1
     /// Bumped when the layers change: the Overlay Manager rebuilds.
     @Published public private(set) var revision = 0
 
@@ -91,7 +90,7 @@ public final class GeoPackageImporter: Importer, ObservableObject {
 
     public func importData(_ uri: URL, mime: String, options: ImportOptions) -> ImportResult {
         guard uri.isFileURL, let engine else { return .failure }
-        let path = uri.path, notice = reserveNotice()
+        let path = uri.path, notice = NotificationUtil.reserveNotifyId()
         if options.showNotifications {
             notifier?.post(id: notice, title: "Starting Import: \(uri.lastPathComponent)", message: nil,
                            tone: .blue, zoomTo: nil)
@@ -106,11 +105,6 @@ public final class GeoPackageImporter: Importer, ObservableObject {
         engine.deleteGeoPackage(path: uri.path)
         revision += 1
         return true
-    }
-
-    private func reserveNotice() -> String {
-        defer { nextNotice += 1 }
-        return "geopackage-import-\(nextNotice)"
     }
 
     /// What the engine made of the imports since the last call: the

@@ -181,7 +181,7 @@ extension DataPackages {
         if group(uid) == nil { refresh() }
         guard group(uid) != nil else {
             NSLog("DataPackages: Unable to find manifest: \(uid)")
-            notify?("Failed to update Data Package")
+            notify("Failed to update Data Package")
             return
         }
         if !export.uids.isEmpty { addMapItems(uid, includeAttachments: true, export.uids) }

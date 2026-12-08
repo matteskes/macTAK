@@ -66,7 +66,6 @@ public final class NetworkResources: ObservableObject {
     private(set) var kmlDownloader: KMLNetworkLinkDownloader!
     /// RemoteResourceResolver, added to the kernel resolvers.
     public private(set) var resolver: RemoteResourceResolver!
-    private var nextNotice = 1
     /// Bumped when a resource changes: the Overlay Manager rebuilds.
     @Published public private(set) var revision = 0
 
@@ -91,11 +90,6 @@ public final class NetworkResources: ObservableObject {
     var cacheDir: URL { atakDir.appendingPathComponent("cache", isDirectory: true) }
     /// RemoteResourceResolver's KML_FOLDER.
     var linkCacheDir: URL { atakDir.appendingPathComponent("tools/import/cache", isDirectory: true) }
-
-    func reserveNotice() -> String {
-        defer { nextNotice += 1 }
-        return "remote-notice-\(nextNotice)"
-    }
 
     // MARK: - the resources
 

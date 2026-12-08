@@ -53,7 +53,7 @@ public final class DTEDZCallback: BeginImportListener, FileSortedListener, @unch
 
     @discardableResult
     func installDTED(_ dtedFile: URL) -> Bool {
-        let id = "dted-import-" + UUID().uuidString
+        let id = NotificationUtil.reserveNotifyId()
         notice(id, "Importing DTED", nil, .blue)
         var error = false
         defer {
