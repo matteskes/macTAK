@@ -212,8 +212,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   elevation sources, 5.5's Elevation Manager and DTED coverage outlines.
   G4.4e is elevation use: Force DTED Elevation, and Pull Elevation Mode
   with the coordinate entry dialog it needs. G4.4f is the elevation
-  overlays: terrain slope, heat map, the nadir toggle and contour lines.
-  Viewshed is parked for G6 (#346).
+  overlays: terrain slope, heat map, the nadir toggle, viewshed and
+  contour lines, with 5.5's three-tab viewshed tool.
 - Multi-Select in the Overlay Manager first asks for the action, as ATAK
   5.5's "Choose Multi-Select Action" does: Edit Features (G4.2c3) or
   Delete.

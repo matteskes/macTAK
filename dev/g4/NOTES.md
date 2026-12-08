@@ -177,7 +177,7 @@ the app.
 | **G4.1** | the import pipeline: the overlay store behind the facade, the resolver port, the Import Manager with 5.5's four sources | a fixture imported at runtime draws, survives a relaunch, and is gone when removed (CI pixel gate); resolver rule tests; hand check |
 | G4.2 | OGR overlays: KML/KMZ, GPX (with GPX routes), SHP(Z), GeoJSON(Z), GML(Z); GeoPackage; feature details and editing | a pixel gate per format family; `make test-gdal-network` over the import path |
 | G4.3 | FalconView DRW and LPT | a pixel gate |
-| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5; DTED streaming and the Elevation Downloader; tiled terrain, the Elevation Manager and DTED outlines; elevation use (Force DTED, Pull Elevation, coordinate entry); elevation overlays (slope, heat map, nadir toggle, contours) | elevation at a point after import; the MVT resolvers' parse answers as in 5.5; a streamed cell's and a tiled terrain source's height at a point; a forced-DTED point; a pixel gate and the frame gate per overlay |
+| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5; DTED streaming and the Elevation Downloader; tiled terrain, the Elevation Manager and DTED outlines; elevation use (Force DTED, Pull Elevation, coordinate entry); elevation overlays (slope, heat map, nadir toggle, viewshed, contours) | elevation at a point after import; the MVT resolvers' parse answers as in 5.5; a streamed cell's and a tiled terrain source's height at a point; a forced-DTED point; a pixel gate and the frame gate per overlay |
 | G4.5 | CoT files; mission packages, import and export | a CoT file's marker on the map; an export → import round trip in CI |
 | G4.6 | user icon sets, with 5.5's five default sets | an icon-set point's pixels (CI) |
 | G4.7 | the rest of 5.5's resolvers: imagery (layers, with vector MBTiles, GRG, tilesets, KMZ packages), JPEG and video, TXT/XML, contact CSV, SQLite, JSON prefs, support info, APK and INFZ | a test per resolver; an imagery pixel gate; a JPEG's point on the map |
@@ -373,7 +373,7 @@ behind the facade. Gate: a pixel gate.
     source where 3DEP covers it too; each pull mode fills the altitude
     as 5.5 does.
 - **f `g4/elevation-overlays`.** Added 2026-12-07 (owner): 5.5's
-  `ElevationOverlaysMapComponent`, the parts whose base is already built.
+  `ElevationOverlaysMapComponent` and its viewshed tool.
   - **f1, slope and heat map.** 5.5's "Terrain Slope Angle" overlay over
     the engine's `TerrainSlopeLayer`, and its heat map over the engine's
     `ElevationHeatmapLayer` (`HeatMapOverlay`, `graphics/GLHeatMap2`),
@@ -384,19 +384,38 @@ behind the facade. Gate: a pixel gate.
     (`elevationRenderOnNadir`, on by default) hides the elevation
     shading while the map looks straight down; 5.5 lists it in the
     Overlay Manager's Map Controls group, which macTAK adds here.
-  - **f3, contour lines.** `viewshed/ContourLinesOverlay`: lines built
-    from the elevation with GDAL's `ContourGenerate`, drawn as polylines
-    in their own group. First step: confirm the bundled GDAL keeps the
-    contour code; a local bundle (2026-12-07) exports
-    `GDALContourGenerate` and the JNI binding, so check the CI dist the
-    same way.
-  - Gates: a pixel gate per overlay, and each overlay held to the
-    16.7 ms p95 frame gate on ANGLE (trap #77's stack), since the slope
-    and heat map shade the terrain every frame.
-  - **Not in G4: viewshed.** 5.5's `GLViewShed2` extends the app's own
-    `graphics/GLHeatMap`, not the engine's layer, and comes with its tool
-    screens (`viewshed/ViewshedDropDownReceiver`, the point selector) and
-    links from markers and the route tools. Parked for G6 rung 7 (#346).
+  - **f3, the viewshed renderer.** Moved in from G6 (owner, 2026-12-07;
+    #346 closed). 5.5's `elev/graphics/GLHeatMap`, `GLViewShed2`,
+    `HeatMapParams`, `SharedDataModel` and `elev/ViewShedLayer2`, about
+    1,800 lines, ported to the engine host in Java. The visibility is
+    worked out on the CPU, ring by ring outward from the observer, from
+    the elevation sources, off the GL thread
+    (`GLAsynchronousMapRenderable`), and drawn as a texture over the
+    terrain; every class it uses is in the engine jar, and its few
+    Android ones (`Color`, `CancellationSignal`, `SystemClock`) have
+    plain Java stand-ins. With it, `elev/ViewShedReceiver`'s show,
+    line, update and dismiss actions, bridged from Swift: observer
+    point or marker, height above it, radius, circular, seen and unseen
+    opacity, line samples between two markers.
+  - **f4, the viewshed tool.** 5.5's `viewshed/ViewshedDropDownReceiver`
+    (about 2,150 lines) as SwiftUI, behaviour as in 5.5: one tool with
+    three tabs, Heatmap, Viewshed and Contour Lines; the viewshed list;
+    `ViewshedPointSelector` over the map click handling the Point
+    Dropper uses; marker details' "Show Viewshed". 5.5's link from the
+    route elevation graph waits on that graph, which macTAK lacks and
+    no milestone plans yet.
+  - **f5, contour lines.** `viewshed/ContourLinesOverlay`, behind the
+    tool's Contour Lines tab: lines built from the elevation with GDAL's
+    `ContourGenerate`, drawn as polylines in their own group. First
+    step: confirm the bundled GDAL keeps the contour code; a local
+    bundle (2026-12-07) exports `GDALContourGenerate` and the JNI
+    binding, so check the CI dist the same way.
+  - Gates: a pixel gate per overlay; for viewshed, an observer behind a
+    known ridge in the 3DEP fixture, where a point beyond the ridge must
+    come out unseen and one in the open in front of it seen. Each
+    overlay is held to the 16.7 ms p95 frame gate on ANGLE (trap #77's
+    stack): the slope and heat map shade the terrain on the GPU every
+    frame; viewshed computes off the GL thread and draws a texture.
 
 #### G4.5, CoT and mission packages
 
