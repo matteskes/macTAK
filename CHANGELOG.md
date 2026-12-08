@@ -226,6 +226,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The graphics canary's descriptor check (`GraphicsSelfTest`, issue
+  131) runs one open-decode-recycle round before counting. On some Macs
+  the first decode starts the AWT toolkit, whose Metal pipeline keeps the
+  JBR's `shaders.metallib` open for the life of the process: one file
+  held once, not a leak, which turned the check red (66 → 67) on the
+  contributor's machine. The warm-up decodes its own file and shares one
+  `decodeOnce` helper with the 20 measured rounds; a real per-round leak
+  still fails (67 → 87 with `recycle()` removed), and so does a leak on a
+  file's first open. An unreadable `/dev/fd` now fails the check instead
+  of passing it. From Benjamin Hodgens's #305, which this replaces.
 - Multi-Select in the Overlay Manager first asks for the action, as ATAK
   5.5's "Choose Multi-Select Action" does: Edit Features (G4.2c3) or
   Delete.
@@ -348,6 +358,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   5.8.5, and `make check-deps`, `make test-render` and
   `make test-app-bundle` pass. `licenses/inventory.csv` and
   `THIRD-PARTY-NOTICES.md` name 5.8.5.
+- The notices take their ids as ATAK 5.5 hands them out (smell audit
+  2026-12-07, S3). Before, the file overlays, the GeoPackage importer and
+  Network Resources each kept their own counter, and DTED used a random
+  one. Now there is one `NotificationUtil.reserveNotifyId` for the file
+  overlays' and GeoPackage imports and DTED, and 5.5's
+  `NotificationIdRecycler` gives the overlays' and remote downloads'
+  error notices `SpatialDbContentSource`'s four ids in turn. The Data
+  Package notices take 5.5's five ids (62222–62226) in turn, where they
+  had cycled through 100; `DataPackages.notify` now reserves the id and
+  hands it to the app's `postNotice` hook, where the cycle had been in
+  `MacTAKApp`. `NotificationIdsTests` and a new `DataPackagesTests`
+  check cover it; the Data Package check fails on the old cycle.
+- `MacTAKApp`'s four hand-written "run on the main thread and wait" blocks
+  (the callsign, and the engine's OGR, Access and MVT checks for the
+  import resolvers) now call its `onMain` helper, as the data-package
+  hooks already did (S2). Behaviour is unchanged.
 
 ### Fixed
 
@@ -499,6 +525,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   compiles against commo's patched headers, which `build-commo.sh` now
   stages in `native-dist/include/commo`. `LegacyTlsTests` (`make
   test-app`) cover all four paths, and each test failed before its change.
+- Crypto floor d (ADR 0001, closes #318; G1.37): the pinned OpenSSL,
+  3.5.10, is the newest 3.5.x and fixes every 3.5-line issue in the
+  10 November, 17 November, 24 November and 1 December advisories; the
+  1 December batch's Moderate issues (ECH, the ASN.1 re-encode) are
+  OpenSSL 4.x's and don't reach 3.5. None of the thirteen fixes touches
+  code macTAK runs, so the pin stays. CONTRIBUTING's "Moving a Homebrew
+  pin" gains the **security fast path**: a security release of OpenSSL,
+  curl or ngtcp2 moves its pin in its own PR as soon as the suites pass.
+  curl and ngtcp2, pinned by `VERSION` and `SHA256` in
+  `dev/g1/fetch-curl.sh` and `fetch-ngtcp2.sh`, had no trigger when
+  Homebrew moved: `brew-pins.py --formula` now compares a pin with
+  Homebrew's formula (version, URL and checksum), and both scripts run it
+  before they start, so a Homebrew release of either fails the comms
+  build until the pin moves, as `openssl@3`'s already did. A stale
+  `VERSION` built silently before.
 
 ## [0.4.0] - 2026-11-26 — G3: the core client, and G2's gate closed
 

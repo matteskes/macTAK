@@ -220,12 +220,12 @@ final class DataPackagesUI: ObservableObject {
     /// The file row's long press: its details; a toast when the file isn't there.
     func showDetails(_ node: OverlayTree.Node) {
         guard let entry = node.packageEntry, case .file(let path, _) = entry.kind, !path.isEmpty else {
-            packages.notify?("Unable to access file path")
+            packages.notify("Unable to access file path")
             return
         }
         let file = URL(fileURLWithPath: path)
         guard let size = entry.fileSize else {
-            packages.notify?("Unable to access file")
+            packages.notify("Unable to access file")
             return
         }
         let date = ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date) ?? Date()

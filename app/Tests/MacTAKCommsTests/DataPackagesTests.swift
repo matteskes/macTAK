@@ -62,7 +62,7 @@ final class DataPackagesTests: XCTestCase {
         let io = MissionPackageFileIO(env: env, registry: resolvers.registry) { "TESTER" }
         let packages = DataPackages(io: io)
         let events = PackageEvents()
-        packages.notify = { events.add("notify: " + $0) }
+        packages.postNotice = { _, text in events.add("notify: " + text) }
         packages.toast = { events.add("toast: " + $0) }
         packages.taskFailed = { events.add("failed: " + $0) }
         packages.removeMapItem = { uid in events.add("removed: " + uid) }
@@ -91,6 +91,15 @@ final class DataPackagesTests: XCTestCase {
     }
 
     // MARK: - the export flow
+
+    // MissionPackageMapOverlay.toast: START (62222) to END (62226), then START again
+    func testTheToastsTakeTheirFiveIdsInTurn() throws {
+        let (packages, _, _) = try list()
+        var ids: [String] = []
+        packages.postNotice = { id, _ in ids.append(id) }
+        for _ in 0..<7 { packages.notify("a notice") }
+        XCTAssertEqual(ids, ["62222", "62223", "62224", "62225", "62226", "62222", "62223"])
+    }
 
     func testANewPackageIsBuiltSavedAndListed() async throws {
         let (packages, _, events) = try list()

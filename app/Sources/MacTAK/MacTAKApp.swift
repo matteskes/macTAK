@@ -213,8 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return MissionPackageFileIO(env: MissionPackageEnvironment(atakRoot: atakDir, resolvers: resolvers,
                                                                            files: files),
                                             registry: resolvers.registry) { [me] in
-                    let callsign = { MainActor.assumeIsolated { me.details.callsign } }
-                    return Thread.isMainThread ? callsign() : DispatchQueue.main.sync(execute: callsign)
+                    Self.onMain { me.details.callsign }
                 }
             }
             missionPackages = packages
@@ -235,19 +234,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { @MainActor in networkUI.toast(text) }
             }
             // the KMZ resolver's ogr.Open (G4.2a): the engine is main-thread only
-            resolvers.ogrDriverName = { [weak host] path in
-                let open = { MainActor.assumeIsolated { host?.ogrDriverName(path) } }
-                return Thread.isMainThread ? open() : DispatchQueue.main.sync(execute: open)
-            }
+            resolvers.ogrDriverName = { [weak host] path in Self.onMain { host?.ogrDriverName(path) } }
             // the FalconView resolvers' Access query (G4.3), on the main thread too
             resolvers.msAccessHasRows = { [weak host] path, table in
-                let query = { MainActor.assumeIsolated { host?.msAccessHasRows(path, table: table) ?? false } }
-                return Thread.isMainThread ? query() : DispatchQueue.main.sync(execute: query)
+                Self.onMain { host?.msAccessHasRows(path, table: table) ?? false }
             }
             // the MVT resolvers' parse (G4.4b), on the main thread too
             resolvers.featureContentParses = { [weak host] path, hint in
-                let parse = { MainActor.assumeIsolated { host?.featureContentParses(path, hint: hint) ?? false } }
-                return Thread.isMainThread ? parse() : DispatchQueue.main.sync(execute: parse)
+                Self.onMain { host?.featureContentParses(path, hint: hint) ?? false }
             }
             overlays.notifier = notices
             overlays.fit = { [host] points in host.goTo(points, altitude: nil, marker: false, point: false) }
@@ -342,12 +336,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let packages = missionPackages {
             let list = DataPackages(io: packages)
             let overlays = connections.overlays, notices = notices, networkUI = networkUI
-            var next = 0
-            // MissionPackageMapOverlay.toast: a notice titled "Data Package", ids in turn
-            list.notify = { text in
-                next = (next + 1) % 100
-                notices.post(id: "datapackage-\(next)", title: DataPackages.packageName, message: text, tone: .white,
-                             zoomTo: nil)
+            // MissionPackageMapOverlay.toast: a notice titled "Data Package"
+            list.postNotice = { id, text in
+                notices.post(id: id, title: DataPackages.packageName, message: text, tone: .white, zoomTo: nil)
             }
             list.toast = { text in networkUI.toast(text) }
             list.removeMapItem = { uid in overlays.removeMapItem(uid) }
@@ -477,9 +468,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The script `--exit-script FILE` names; the app quits if it can't be read.
-    /// `body` on the main actor, from any thread (a data package's tasks
-    /// run off it, and the map's items live there).
+    /// `body` on the main actor, from any thread, waiting for its answer: a
+    /// data package's tasks and the import resolvers run off it, and the
+    /// map's items and the engine live there.
     nonisolated static func onMain<T>(_ body: @MainActor () -> T) -> T {
         if Thread.isMainThread { return MainActor.assumeIsolated { body() } }
         return withoutActuallyEscaping(body) { body in
@@ -487,6 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The script `--exit-script FILE` names; the app quits if it can't be read.
     private static func exitScript() -> ExitScript? {
         let arguments = CommandLine.arguments
         guard let flag = arguments.firstIndex(of: "--exit-script") else { return nil }
