@@ -56,6 +56,11 @@ public struct SpatialDbContentSource: Sendable, Equatable {
     /// KmlFileSpatialDb.KMZ_FILE_MIME_TYPE.
     public static let kmzMimeType = "application/vnd.google-earth.kmz"
 
+    /// _notificationId: the error notices' ids, four used in turn.
+    private static let notificationIds = NotificationIdRecycler(baseId: 85000, max: 4)
+    /// getNotificationId: notifyUserOfError's id, and the remote downloads' failures.
+    public static func getNotificationId() -> String { notificationIds.getNotificationId() }
+
     /// processAccept: a readable file it parses is accepted, a directory is
     /// looked into, anything else rejected. A .zip is the SHP, GML or
     /// GeoJSON source's only when an entry's name ends in its extension.

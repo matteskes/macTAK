@@ -92,6 +92,13 @@ final class DataPackagesTests: XCTestCase {
 
     // MARK: - the export flow
 
+    // MissionPackageMapOverlay.toast: START (62222) to END (62226), then START again
+    func testTheToastsTakeTheirFiveIdsInTurn() throws {
+        let (packages, _, _) = try list()
+        let ids = (0..<7).map { _ in packages.reserveToastId() }
+        XCTAssertEqual(ids, ["62222", "62223", "62224", "62225", "62226", "62222", "62223"])
+    }
+
     func testANewPackageIsBuiltSavedAndListed() async throws {
         let (packages, _, events) = try list()
         let photo = try write("a photo", to: "atak/attachments/dp-marker/photo.txt")

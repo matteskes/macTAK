@@ -181,7 +181,7 @@ public final class ImportFileDownloader: NetworkLinkDownloader {
     private func connectionError(_ detail: String) {
         NSLog("ImportFileDownloader: File Transfer Download Failed - Request Connection Error: \(detail)")
         guard let resources else { return }
-        post(resources.reserveNotice(), error: true, "Remote File Download Failed", "Check your URL: \(detail)")
+        post(SpatialDbContentSource.getNotificationId(), error: true, "Remote File Download Failed", "Check your URL: \(detail)")
     }
 }
 
@@ -215,12 +215,12 @@ public final class KMLNetworkLinkDownloader: NetworkLinkDownloader {
         guard let resources else { return }
         guard let url = resource.url, !url.isEmpty else {
             NSLog("KMLNetworkLinkDownloader: Unable to determine URL")
-            if show { post(resources.reserveNotice(), error: true, "Remote KML Download Failed", "Unable to determine URL") }
+            if show { post(SpatialDbContentSource.getNotificationId(), error: true, "Remote KML Download Failed", "Unable to determine URL") }
             return
         }
         guard let name = resource.name, !name.isEmpty else {
             if show {
-                post(resources.reserveNotice(), error: true, "Remote KML Download Failed",
+                post(SpatialDbContentSource.getNotificationId(), error: true, "Remote KML Download Failed",
                      "Unable to determine KML filename")
             }
             return
@@ -452,7 +452,7 @@ public final class KMLNetworkLinkDownloader: NetworkLinkDownloader {
     private func connectionError(_ detail: String) {
         NSLog("KMLNetworkLinkDownloader: Remote KML Download Failed - Request Connection Error: \(detail)")
         guard let resources else { return }
-        post(resources.reserveNotice(), error: true, "Remote KML Download Failed", "Check your URL: \(detail)")
+        post(SpatialDbContentSource.getNotificationId(), error: true, "Remote KML Download Failed", "Check your URL: \(detail)")
     }
 }
 

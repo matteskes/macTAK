@@ -89,8 +89,12 @@ public final class DataPackages: ObservableObject {
     /// The CoT of map items not on the map, read from their packages once.
     private var extracted: [String: ExtractedItem] = [:]
 
-    /// The overlay's toast: a notice titled "Data Package".
+    /// The overlay's toast: a notice titled "Data Package", under the id
+    /// `reserveToastId` gives.
     public var notify: ((String) -> Void)?
+    /// toast's START and END: the five ids its notices take in turn.
+    static let toastIds = 62222...62226
+    private var nextToastId = DataPackages.toastIds.lowerBound
     /// Toast.makeText.
     public var toast: ((String) -> Void)?
     /// MissionPackageBaseTask.onCancelled: "Failed to process Data
@@ -112,6 +116,13 @@ public final class DataPackages: ObservableObject {
 
     public init(io: MissionPackageFileIO) {
         self.io = io
+    }
+
+    /// toast's `next++`: the id for the next notice, back to START after END.
+    public func reserveToastId() -> String {
+        let id = nextToastId
+        nextToastId = id >= Self.toastIds.upperBound ? Self.toastIds.lowerBound : id + 1
+        return String(id)
     }
 
     // MARK: - the list
