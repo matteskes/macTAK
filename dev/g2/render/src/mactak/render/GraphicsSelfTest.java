@@ -61,13 +61,10 @@ public final class GraphicsSelfTest {
         // open for the life of the process — one system library, held once,
         // not a leak. Issue 131's leak grows with every round, so counting
         // only the rounds after the toolkit wakes keeps the promise.
-        warmUp(dir);
+        decodeOnce(png);
         final int before = openDescriptors();
         for (int i = 0; i < DECODE_ROUNDS; i++) {
-            BitmapRegionDecoder decoder = BitmapRegionDecoder.newInstance(png.getPath(), false);
-            Bitmap region = decoder.decodeRegion(new Rect(0, 0, SIZE / 2, SIZE / 2), new BitmapFactory.Options());
-            if (region == null) throw new IOException("decodeRegion returned null");
-            decoder.recycle();
+            decodeOnce(png);
         }
         check(openDescriptors() == before,
                 "open-decode-recycle x" + DECODE_ROUNDS + " leaves the descriptor count at " + before
@@ -86,13 +83,11 @@ public final class GraphicsSelfTest {
                         + " (now " + openDescriptors() + ")");
     }
 
-    /** One full open-decode-recycle round with no measurement, to wake the toolkit. */
-    private static void warmUp(File dir) throws IOException {
-        File png = new File(dir, "warm.png");
-        ImageIO.write(new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_ARGB), "png", png);
+    /** One open-decode-recycle round: the warm-up and every measured round. */
+    private static void decodeOnce(File png) throws IOException {
         BitmapRegionDecoder decoder = BitmapRegionDecoder.newInstance(png.getPath(), false);
         Bitmap region = decoder.decodeRegion(new Rect(0, 0, SIZE / 2, SIZE / 2), new BitmapFactory.Options());
-        if (region == null) throw new IOException("warm-up decodeRegion returned null");
+        if (region == null) throw new IOException("decodeRegion returned null");
         decoder.recycle();
     }
 

@@ -2272,6 +2272,22 @@ With the fixes, `make test-render` (with no `IllegalArgumentException` in
 its log, so the engine's real GL calls stay in bounds), `make test-shell`
 and `make check-gen-gles-shim` pass.
 
+### The descriptor check wakes the toolkit first (2026-12-08, from #305)
+
+On Benjamin Hodgens's Mac the check failed every run, 66 → 67 over the
+20 rounds, in and out of `make test-render`. `lsof` named the extra
+descriptor: the JBR's `jbr/lib/shaders.metallib`, opened when the first
+decode starts the AWT Metal pipeline and held until the process exits.
+It is one file, opened once, so it is not issue 131's leak, which grows
+with every round. Here and on CI the toolkit evidently starts before the
+baseline (66 → 66 on three runs on 2026-12-08), so it depends on the
+machine.
+
+`decoderReleasesItsFile` now runs one `decodeOnce` round before taking
+its baseline, and the measured rounds call the same helper, so the two
+can't drift apart. A/B: with `recycle()` removed from `decodeOnce` the
+check fails, 67 → 87; restored, 66 → 66.
+
 ## ANGLE from source (2026-11-19, branch `g5/angle-from-source`, issue #139)
 
 Electron 44 and 45's official macOS releases link ANGLE into `Electron
