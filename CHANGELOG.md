@@ -204,6 +204,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The G4 plan gains G4.4c, DTED streaming as ATAK 5.5 does it: missing
+  level 0 cells under the view downloaded from the elevation server,
+  5.5's two settings and its Elevation Downloader (`docs/roadmap.md`,
+  `dev/g4/NOTES.md`).
 - Multi-Select in the Overlay Manager first asks for the action, as ATAK
   5.5's "Choose Multi-Select Action" does: Edit Features (G4.2c3) or
   Delete.

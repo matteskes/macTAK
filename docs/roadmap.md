@@ -152,7 +152,8 @@ KML/KMZ, GPX, shapefile, GeoJSON import/export (GDAL-backed via the engine's `fo
 - **G4.4 — elevation and tiles:**
   - DTED cells and zipped DTED through `ImportDTEDResolver` and `ImportDTEDZResolver` (v1 `.zip`, v2 `.dpk`), unpacked into 5.5's DTED directory and served by `DtedElevationSource`, as G2's `ElevationSources` serves DTED today.
   - `ImportMVTResolver` (`.mvt`, `.mbtiles`) as 5.5 has it. 5.5 registers no "MVT" feature provider, so neither resolver matches, and a vector `.mbtiles` goes to `ImportLayersResolver` (G4.7) instead (owner, 2026-12-05; `../dev/g4/NOTES.md` §G4.4b as built).
-  - Gates: an elevation-at-point check, and the MVT resolvers' parse answering as in 5.5.
+  - DTED streaming, as 5.5's `ElevationDownloader` does it (added 2026-12-07, G4.4c): on a map move, the DTED level 0 cells missing under the view (100 at most) that the bundled coverage file (`remote_elevation_cov`) lists are downloaded from `https://<server>/elevation/DTED/<cell>.zip` and unzipped into `DTED/`, where the file watcher picks them up. Also 5.5's two settings ("Stream Elevation Data", on by default; "Elevation Server", `tak.gov` by default) and its "Elevation Downloader" for whole hemispheres.
+  - Gates: an elevation-at-point check, the MVT resolvers' parse answering as in 5.5, and a streamed cell's height at a point, served by a local test server.
 - **G4.5 — CoT files and mission packages:**
   - `ImportCotResolver` into the Swift CoT model.
   - Mission packages through `ImportMissionPackageResolver` and 5.5's extractor and manifest, each entry sent through the resolvers. The prefs and certificates inside a package come with 5.5's pref and certificate resolvers in G4.7, where G3.2b's `DataPackage.swift` becomes their handler (owner, 2026-12-05).

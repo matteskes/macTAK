@@ -177,7 +177,7 @@ the app.
 | **G4.1** | the import pipeline: the overlay store behind the facade, the resolver port, the Import Manager with 5.5's four sources | a fixture imported at runtime draws, survives a relaunch, and is gone when removed (CI pixel gate); resolver rule tests; hand check |
 | G4.2 | OGR overlays: KML/KMZ, GPX (with GPX routes), SHP(Z), GeoJSON(Z), GML(Z); GeoPackage; feature details and editing | a pixel gate per format family; `make test-gdal-network` over the import path |
 | G4.3 | FalconView DRW and LPT | a pixel gate |
-| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5 | elevation at a point after import; the MVT resolvers' parse answers as in 5.5 |
+| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5; DTED streaming and the Elevation Downloader | elevation at a point after import; the MVT resolvers' parse answers as in 5.5; a streamed cell's height at a point |
 | G4.5 | CoT files; mission packages, import and export | a CoT file's marker on the map; an export → import round trip in CI |
 | G4.6 | user icon sets, with 5.5's five default sets | an icon-set point's pixels (CI) |
 | G4.7 | the rest of 5.5's resolvers: imagery (layers, with vector MBTiles, GRG, tilesets, KMZ packages), JPEG and video, TXT/XML, contact CSV, SQLite, JSON prefs, support info, APK and INFZ | a test per resolver; an imagery pixel gate; a JPEG's point on the map |
@@ -297,6 +297,30 @@ behind the facade. Gate: a pixel gate.
   vector `.mbtiles` goes to `ImportLayersResolver` (G4.7a). G4.4b ports
   the resolvers as they are, with no GDAL MVT driver. Gate: the
   resolvers' parse answers as in 5.5 (§G4.4b as built).
+- **c `g4/dted-streaming`.** Added 2026-12-07 (owner): 5.5 streams
+  elevation by default, so under the G4 rule it belongs here. A port of
+  5.5's `ElevationDownloader`: the kernel's shared
+  `gov.tak.platform.client.dted.ElevationDownloader` and the app's
+  wrapper.
+  - On a map move, the level 0 cells under the view that are missing
+    locally and that the bundled `remote_elevation_cov` lists (100 cells
+    at most, as 5.5 skips a larger view) are fetched from
+    `https://<server>/elevation/DTED/<cell>.zip` by 5 workers and
+    unzipped into `DTED/`. The file watcher (G4.4a, `AtakDted`) picks
+    them up. A cell that failed is tried again after 5 minutes; a cell
+    no longer in view is not fetched.
+  - 5.5's settings: "Stream Elevation Data" (`prefs_dted_stream`, on by
+    default) and "Elevation Server" (`prefs_dted_stream_server`,
+    `tak.gov` by default), and the "Elevation Downloader" button that
+    downloads whole-hemisphere DTED0 zips from the same server.
+  - HTTPS certificates are verified, as for remote import (owner,
+    2026-11-30); 5.5's `URLConnection` verifies them too.
+  - Gate: a local HTTPS test server serving a fixture cell, never
+    `tak.gov`; after a map move over it, the height at a known point
+    must be the cell's. Settle #340 first: every streamed cell lands
+    through the live pickup that flake is about.
+  - Exit run: the 5.5 reference keeps streaming at its default, on, so
+    both sides stream alike.
 
 #### G4.5, CoT and mission packages
 
