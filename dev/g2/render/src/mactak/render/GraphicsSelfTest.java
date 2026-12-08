@@ -56,12 +56,19 @@ public final class GraphicsSelfTest {
         File notAnImage = new File(dir, "not-an-image.png");
         Files.write(notAnImage.toPath(), "not an image".getBytes("US-ASCII"));
 
+        // One warm-up round before measuring: the first decode starts the AWT
+        // toolkit, and the JBR's Metal pipeline keeps its shaders.metallib
+        // open for the life of the process — one system library, held once,
+        // not a leak. Issue 131's leak grows with every round, so the check
+        // counts only the rounds after the toolkit wakes. The warm-up decodes
+        // its own file, so a leak on the tile's first open still shows.
+        File warm = new File(dir, "warm.png");
+        ImageIO.write(new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_ARGB), "png", warm);
+        decodeOnce(warm);
         final int before = openDescriptors();
+        check(before > 0, "/dev/fd lists this process's descriptors (" + before + ")");
         for (int i = 0; i < DECODE_ROUNDS; i++) {
-            BitmapRegionDecoder decoder = BitmapRegionDecoder.newInstance(png.getPath(), false);
-            Bitmap region = decoder.decodeRegion(new Rect(0, 0, SIZE / 2, SIZE / 2), new BitmapFactory.Options());
-            if (region == null) throw new IOException("decodeRegion returned null");
-            decoder.recycle();
+            decodeOnce(png);
         }
         check(openDescriptors() == before,
                 "open-decode-recycle x" + DECODE_ROUNDS + " leaves the descriptor count at " + before
@@ -78,6 +85,14 @@ public final class GraphicsSelfTest {
         check(openDescriptors() == beforeFailure,
                 "a failed newInstance leaves the descriptor count at " + beforeFailure
                         + " (now " + openDescriptors() + ")");
+    }
+
+    /** One open-decode-recycle round: the warm-up and every measured round. */
+    private static void decodeOnce(File png) throws IOException {
+        BitmapRegionDecoder decoder = BitmapRegionDecoder.newInstance(png.getPath(), false);
+        Bitmap region = decoder.decodeRegion(new Rect(0, 0, SIZE / 2, SIZE / 2), new BitmapFactory.Options());
+        if (region == null) throw new IOException("decodeRegion returned null");
+        decoder.recycle();
     }
 
     private static boolean paintedRed(Bitmap bitmap, int x, int y) {
