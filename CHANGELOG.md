@@ -209,9 +209,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the first decode starts the AWT toolkit, whose Metal pipeline keeps the
   JBR's `shaders.metallib` open for the life of the process: one file
   held once, not a leak, which turned the check red (66 → 67) on the
-  contributor's machine. The warm-up and the 20 measured rounds share one
-  `decodeOnce` helper; a real per-round leak still fails (67 → 87 with
-  `recycle()` removed). From Benjamin Hodgens's #305, which this replaces.
+  contributor's machine. The warm-up decodes its own file and shares one
+  `decodeOnce` helper with the 20 measured rounds; a real per-round leak
+  still fails (67 → 87 with `recycle()` removed), and so does a leak on a
+  file's first open. An unreadable `/dev/fd` now fails the check instead
+  of passing it. From Benjamin Hodgens's #305, which this replaces.
 - Multi-Select in the Overlay Manager first asks for the action, as ATAK
   5.5's "Choose Multi-Select Action" does: Edit Features (G4.2c3) or
   Delete.

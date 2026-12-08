@@ -59,10 +59,14 @@ public final class GraphicsSelfTest {
         // One warm-up round before measuring: the first decode starts the AWT
         // toolkit, and the JBR's Metal pipeline keeps its shaders.metallib
         // open for the life of the process — one system library, held once,
-        // not a leak. Issue 131's leak grows with every round, so counting
-        // only the rounds after the toolkit wakes keeps the promise.
-        decodeOnce(png);
+        // not a leak. Issue 131's leak grows with every round, so the check
+        // counts only the rounds after the toolkit wakes. The warm-up decodes
+        // its own file, so a leak on the tile's first open still shows.
+        File warm = new File(dir, "warm.png");
+        ImageIO.write(new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_ARGB), "png", warm);
+        decodeOnce(warm);
         final int before = openDescriptors();
+        check(before > 0, "/dev/fd lists this process's descriptors (" + before + ")");
         for (int i = 0; i < DECODE_ROUNDS; i++) {
             decodeOnce(png);
         }
