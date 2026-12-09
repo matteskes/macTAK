@@ -177,12 +177,49 @@ the app.
 | **G4.1** | the import pipeline: the overlay store behind the facade, the resolver port, the Import Manager with 5.5's four sources | a fixture imported at runtime draws, survives a relaunch, and is gone when removed (CI pixel gate); resolver rule tests; hand check |
 | G4.2 | OGR overlays: KML/KMZ, GPX (with GPX routes), SHP(Z), GeoJSON(Z), GML(Z); GeoPackage; feature details and editing | a pixel gate per format family; `make test-gdal-network` over the import path |
 | G4.3 | FalconView DRW and LPT | a pixel gate |
-| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5 | elevation at a point after import; the MVT resolvers' parse answers as in 5.5 |
+| G4.4 | elevation and tiles: DTED cells and zipped DTED; the MVT resolvers (`.mvt`, `.mbtiles`), which never match in 5.5; DTED streaming and the Elevation Downloader; tiled terrain, the Elevation Manager and DTED outlines; elevation use (Force DTED, Pull Elevation, coordinate entry); elevation overlays (slope, heat map, nadir toggle, viewshed, contours); the route elevation profile | elevation at a point after import; the MVT resolvers' parse answers as in 5.5; a streamed cell's and a tiled terrain source's height at a point; a forced-DTED point; a pixel gate and the frame gate per overlay; a route profile's heights and totals |
 | G4.5 | CoT files; mission packages, import and export | a CoT file's marker on the map; an export → import round trip in CI |
 | G4.6 | user icon sets, with 5.5's five default sets | an icon-set point's pixels (CI) |
 | G4.7 | the rest of 5.5's resolvers: imagery (layers, with vector MBTiles, GRG, tilesets, KMZ packages), JPEG and video, TXT/XML, contact CSV, SQLite, JSON prefs, support info, APK and INFZ | a test per resolver; an imagery pixel gate; a JPEG's point on the map |
-| G4.8 | export: 5.5's `ExporterManager` and the Overlay Manager's multi-select Export to KML, KMZ, SHP, GPX and mission packages | export → import round trips per format (CI) |
+| G4.8 | export: 5.5's `ExporterManager` and the Overlay Manager's multi-select Export to KML, KMZ, SHP, GPX and mission packages; the media and video exporters; Tile Capture; Image Capture; FTP upload | export → import round trips per format (CI); a captured area's pixels; an upload to a local server |
+| G4.9 | Map Layers: imagery choice, online sources (WMS, WMTS), Download and Cache, transparency, outlines; the whole Map Controls group; grid lines | a chosen layer's pixels; an online source from a local server; a cached area drawn offline |
+| G4.10 | 3D models (files and streaming mesh services) and WFS | a model's pixels; a WFS layer from a local server |
+| G4.11 | route tools: navigation and cues, the planner framework, route-around regions, embedded routes, draw mode, whole-line drag, dimming | a scripted self reaching each checkpoint with 5.5's cues; a route-around region in a planner's request |
+| G4.12 | rubbersheeting: images and models fitted by hand, exported as GRG or OBJ; vehicle shapes | a fitted image's pixels; an export → import round trip; a placed vehicle's pixels |
+| G4.13 | track history: breadcrumbs, the Track History tool, export, server tracks | a recorded track's points; an export → import round trip; server tracks from a local server |
+| G4.14 | marker attachments, with the image gallery and viewer they need | an attachment kept with its marker; its badge's pixels; a sent attachment received |
+| G4.15 | the TAK.gov link: sign-in and synced map sources (imagery and terrain) | map sources synced from a local stand-in server |
+| G4.16 | hashtags: tags in remarks, the overlay and search, package tags on import | a marker found by its tag; a package's tags on its items |
+| G4.17 | drawing tools: the toolbar, creating and editing shapes, editable details, telestration, tactical graphics, BPHA | a drawn shape's pixels and CoT; an edit kept across a relaunch |
 | Exit | `make g4-exit`: the fixture set imported from a clean start, compared with ATAK 5.5 running in an Android emulator | overlays, items and elevation match 5.5's for the same files; the owner watches |
+
+### Build order
+
+Set 2026-12-07 (owner). The milestone numbers stay as they are, so the
+references in issues, PRs and these notes still hold; this list, not
+the numbering, says what is built next. Shapes go first among the new
+work because 5.5's Download and Cache, route-around, the route
+profile's analysis panel, rubbersheets, hashtags and the data package
+lasso all use them.
+
+1. G4.5c3, the map select tool, already under way.
+2. Shapes: G4.5d, then G4.17, then G4.2d.
+3. Elevation: G4.4c–g, in that order (all but G4.4g could also come
+   before shapes).
+4. G4.14, attachments: G4.7b's JPEG import, G4.8b and G4.16 use them.
+5. Imagery: G4.9a with G4.7a, then G4.7b–d, then G4.9b–d.
+6. **Checkpoint run:** `make g4-exit` over the fixtures of the work done
+   so far (import, shapes, elevation, imagery), against 5.5 as the exit
+   does. It doesn't close anything; what fails is fixed before step 7.
+7. G4.6, icon sets (it needs nothing, so it may fill a gap anywhere).
+8. G4.10, then G4.12.
+9. G4.8, export, a–e: after everything it exports.
+10. G4.11, route tools: route-around needs shapes.
+11. G4.13, track history: its export after G4.8.
+12. G4.15, the TAK.gov link: after G4.4d and G4.9.
+13. G4.16, hashtags: after attachments.
+14. G4.5e, the lasso: after G4.17. It may come any time after step 2.
+15. The exit.
 
 ### The PRs
 
@@ -279,6 +316,12 @@ Each PR appends its as-built section here, as in G3.
     button and Multi-Select's Edit Features (`FeatureEditListUserSelect`),
     written back through the store. Gate: a model test of an edit kept
     across a relaunch, and the owner's hand check.
+- **d `g4/drawing-kml-import`.** Added 2026-12-07 (owner): 5.5's
+  `DrawingToolsKMLImporter` and `KmlImportListActivity`, KML brought in
+  as editable drawing shapes, the second KML path 5.5 offers beside the
+  feature overlay. After G4.5d, which gives macTAK its shapes. Gate: a
+  KML's polygon, line and point imported as shapes, each kept across a
+  relaunch.
 
 #### G4.3, FalconView
 
@@ -297,6 +340,156 @@ behind the facade. Gate: a pixel gate.
   vector `.mbtiles` goes to `ImportLayersResolver` (G4.7a). G4.4b ports
   the resolvers as they are, with no GDAL MVT driver. Gate: the
   resolvers' parse answers as in 5.5 (§G4.4b as built).
+- **c `g4/dted-streaming`.** Added 2026-12-07 (owner): 5.5 streams
+  elevation by default, so under the G4 rule it belongs here. A port of
+  5.5's `ElevationDownloader`: the kernel's shared
+  `gov.tak.platform.client.dted.ElevationDownloader` and the app's
+  wrapper.
+  - On a map move, the level 0 cells under the view that are missing
+    locally and that the bundled `remote_elevation_cov` lists (100 cells
+    at most, as 5.5 skips a larger view) are fetched from
+    `https://<server>/elevation/DTED/<cell>.zip` by 5 workers and
+    unzipped into `DTED/`. The file watcher (G4.4a, `AtakDted`) picks
+    them up. A cell that failed is tried again after 5 minutes; a cell
+    no longer in view is not fetched.
+  - 5.5's settings: "Stream Elevation Data" (`prefs_dted_stream`, on by
+    default) and "Elevation Server" (`prefs_dted_stream_server`,
+    `tak.gov` by default), and the "Elevation Downloader" button that
+    downloads whole-hemisphere DTED0 zips from the same server.
+  - HTTPS certificates are verified, as for remote import (owner,
+    2026-11-30); 5.5's `URLConnection` verifies them too.
+  - Gate: a local HTTPS test server serving a fixture cell, never
+    `tak.gov`; after a map move over it, the height at a known point
+    must be the cell's. Settle #340 first: every streamed cell lands
+    through the live pickup that flake is about.
+  - Exit run: the 5.5 reference keeps streaming at its default, on, so
+    both sides stream alike.
+- **d `g4/tiled-terrain`.** Added 2026-12-07 (owner): 5.5's third
+  network elevation feature. Ports of `elev/tiles/TiledElevationSources`,
+  `TiledElevationImporter` and `contentservices/cdn/
+  TiledGeospatialContentMarshal` (terrain), with the engine's
+  `StreamingTiles`, `TileClientFactory`, `TileContainerFactory` and
+  `TileMatrixElevationSource`. Likely two PRs:
+  - **d1, the sources.** A streaming-tiles config (JSON, `"content":
+    "terrain"`, MIME `application/vnd.tak-streaming-tiles+terrain`) or
+    a local terrain tile container goes in through the Import Manager.
+    5.5 keeps them in its `Databases/streamingterrain.db` catalog,
+    reattaches them at launch, and caches streamed tiles in
+    `terraincache/<name>.sqlite`; 5.5 also sets `elmgr.terrain-cache.dir`
+    and a 40 MB `elmgr.terrain-cache.limit`, which macTAK leaves unset
+    today (§#334 as built) and takes up here. A config whose content is
+    not terrain is refused, as in 5.5.
+  - **d2, the Elevation Manager.** 5.5's Overlay Manager entry "Elevation
+    Data" opens a `LayersManager` over the elevation sources: visibility,
+    their order (`LayerZOrderControl`, which 5.5's
+    `ElevationSourcesHandler` reads; macTAK's port has no order to read
+    yet, §#334 as built) and selecting an area of a streaming source to
+    download for offline use.
+    Also 5.5's DTED coverage outlines (`dt2/GLDt2OutlineOverlay`), one
+    colour per level, listening to the DTED file watcher (macTAK's
+    `AtakDted` already tracks the cells), shown and hidden from the same
+    Elevation Data entry.
+  - Certificates verified, as in c.
+  - Gate: the local HTTPS test server also serves terrain tiles; after
+    importing a config pointing at it, the height at a known point must
+    be the tiles'. d2: an order change flips which source wins at a
+    point where two overlap, and a cell's outline is drawn.
+- **e `g4/elevation-use`.** Added 2026-12-07 (owner): 5.5's two settings
+  for how elevation is used, on the same screen as streaming.
+  - **Force DTED Elevation** (`force_dted_elevation_only`, off by
+    default). 5.5 applies it in `ATAKUtilities.getElevation`, so it
+    reaches every caller of that and of `getElevationMetadata`, not only
+    the three tools its summary names (Point Dropper, Red X, Digital
+    Pointer): macTAK's `MapLocator` altitude goes through the same port.
+    The Red X and Digital Pointer don't exist in macTAK yet and pick it
+    up when built.
+  - **Pull Elevation Mode** (`pull_elevation_mode`: `dted`, `best` by
+    default, `prompt`), used by the "pull elevation" button of 5.5's
+    coordinate entry dialog (`gui/coordinateentry/
+    CoordinateEntryCapability`); `prompt` opens `ElevationChooserDialog`,
+    one row per source with data at the point. macTAK has no coordinate
+    entry dialog (`PointDropper.swift`: "Not yet: long-press coordinate
+    entry"), so e builds that dialog first, as 5.5 has it, then the
+    setting and the chooser. Likely two PRs: e1 the dialog, e2 the
+    elevation settings.
+  - Gate: a point placed with Force DTED on takes DTED's height and
+    source where 3DEP covers it too; each pull mode fills the altitude
+    as 5.5 does.
+- **f `g4/elevation-overlays`.** Added 2026-12-07 (owner): 5.5's
+  `ElevationOverlaysMapComponent` and its viewshed tool.
+  - **f1, slope and heat map.** 5.5's "Terrain Slope Angle" overlay over
+    the engine's `TerrainSlopeLayer`, and its heat map over the engine's
+    `ElevationHeatmapLayer` (`HeatMapOverlay`, `graphics/GLHeatMap2`),
+    wired into the engine host; their Overlay Manager entries, the
+    legend (`GradientWidget`) and key (`IsoKeyWidget`) as SwiftUI, and
+    5.5's settings for them (`ElevationOverlaysPreferenceFragment`).
+  - **f2, the nadir toggle.** `NadirElevationToggle`
+    (`elevationRenderOnNadir`, on by default) hides the elevation
+    shading while the map looks straight down; 5.5 lists it in the
+    Overlay Manager's Map Controls group, which macTAK adds here.
+  - **f3, the viewshed renderer.** Moved in from G6 (owner, 2026-12-07;
+    #346 closed). 5.5's `elev/graphics/GLHeatMap`, `GLViewShed2`,
+    `HeatMapParams`, `SharedDataModel` and `elev/ViewShedLayer2`, about
+    1,800 lines, ported to the engine host in Java. The visibility is
+    worked out on the CPU, ring by ring outward from the observer, from
+    the elevation sources, off the GL thread
+    (`GLAsynchronousMapRenderable`), and drawn as a texture over the
+    terrain; every class it uses is in the engine jar, and its few
+    Android ones (`Color`, `CancellationSignal`, `SystemClock`) have
+    plain Java stand-ins. With it, `elev/ViewShedReceiver`'s show,
+    line, update and dismiss actions, bridged from Swift: observer
+    point or marker, height above it, radius, circular, seen and unseen
+    opacity, line samples between two markers.
+  - **f4, the viewshed tool.** 5.5's `viewshed/ViewshedDropDownReceiver`
+    (about 2,150 lines) as SwiftUI, behaviour as in 5.5: one tool with
+    three tabs, Heatmap, Viewshed and Contour Lines; the viewshed list;
+    `ViewshedPointSelector` over the map click handling the Point
+    Dropper uses; marker details' "Show Viewshed". 5.5's link from the
+    route elevation profile comes with G4.4g (g4).
+  - **f5, contour lines.** `viewshed/ContourLinesOverlay`, behind the
+    tool's Contour Lines tab: lines built from the elevation with GDAL's
+    `ContourGenerate`, drawn as polylines in their own group. First
+    step: confirm the bundled GDAL keeps the contour code; a local
+    bundle (2026-12-07) exports `GDALContourGenerate` and the JNI
+    binding, so check the CI dist the same way.
+  - Gates: a pixel gate per overlay; for viewshed, an observer behind a
+    known ridge in the 3DEP fixture, where a point beyond the ridge must
+    come out unseen and one in the open in front of it seen. Each
+    overlay is held to the 16.7 ms p95 frame gate on ANGLE (trap #77's
+    stack): the slope and heat map shade the terrain on the GPU every
+    frame; viewshed computes off the GL thread and draws a texture.
+- **g `g4/route-elevation`.** Added 2026-12-07 (owner): 5.5's route
+  elevation profile, `routes/elevation` (about 4,100 lines; the
+  services and model about 1,200, the rest Android UI over
+  achartengine). After G4.4f, as g4 needs its viewshed renderer.
+  - **g1, the profile data.** `RouteElevationService`,
+    `AnalyticsElevationService` and the model (`RouteData`,
+    `SegmentData`, `ControlPointData`, `UnitConverter`) ported to Swift
+    in `MacTAKComms`: 5.5's step, a point every 30 ft and at most 1,000
+    (`computeRelativeFrequency`); heights from one bulk
+    `ElevationManager.getElevation` query, through a new bridge call
+    (the bridge only asks one point at a time today); processing off the
+    main thread and cancellable, as `ProcessRouteThread`; the
+    `elevProfileInterpolateAlt` setting.
+  - **g2, the screen.** "Elevation Profile" in Route Details, as 5.5's
+    `RoutePlannerView` button; the chart, in Swift Charts (part of
+    macOS, so no new dependency), distance against height with the
+    checkpoints marked; the seeker bar; the totals panel (Total Dist.,
+    Max Alt., Min Alt., Gain, Loss, Max Slope); units and MSL/HAE from
+    `alt_unit_pref`, `alt_display_pref`, `rab_rng_units_pref`.
+  - **g3, seeker and self.** `SeekerMarker` on the map as the seeker
+    moves, with its MGRS, MSL and gain/slope readout and
+    `elevProfileCenterOnSeeker`; self on the profile as `SelfPresenter`
+    does it, recomputed every 2 s or after 10 m.
+  - **g4, viewshed and line of sight.** The analysis panel's viewshed
+    from the seeker (height above path, radius, circular, seen and
+    unseen intensity, adjust together) over G4.4f's renderer, and the
+    chart's line of sight (`elevation_chart_lineofsight_visible`).
+  - Gates: a route across the 3DEP fixture, where each sampled height
+    equals the elevation at that point and the totals match values
+    worked out from the same samples; moving the seeker puts its marker
+    on the matching route point; a viewshed from the seeker matches one
+    placed on that point directly.
 
 #### G4.5, CoT and mission packages
 
@@ -331,9 +524,27 @@ behind the facade. Gate: a pixel gate.
     clicking them on the map.
 
   Moved to G5 (owner, 2026-12-06): a package's Send, the server
-  download (`MissionPackageQueryResultView`), the transfer log
-  (`FileTransferLogView`) and the lasso (`LassoSelectionReceiver`, which
-  needs 5.5's `RegionShapeTool`).
+  download (`MissionPackageQueryResultView`) and the transfer log
+  (`FileTransferLogView`). The lasso came back to G4 as G4.5e (owner,
+  2026-12-07), once shapes were planned.
+- **d `g4/drawing-shapes`.** Added 2026-12-07 (owner): shapes received
+  by CoT, from CoT files, data packages and the network, drawn on the
+  map as 5.5 draws them. Today they import as list entries with no shape.
+  5.5's `drawing` importers (`DrawingShapeImporter`,
+  `DrawingCircleImporter`, `DrawingEllipseImporter`, `RectangleImporter`,
+  `MultiPolylineImporter`, `EditablePolylineImporter`) and its map items
+  (`DrawingShape`, `DrawingCircle`, `DrawingEllipse`, `DrawingRectangle`,
+  `GenericPoint`) for `u-d-f`, `u-d-f-m`, `u-d-c-c`, `u-d-c-e`, `u-d-r`
+  and `u-d-p`, kept by the StateSaver, with their details views read-only
+  (`CircleDetailsView`, `RectangleDetailsView`, `ShapeDetailsView` and
+  the rest; editing is G4.17). Gate: each shape type's pixels from a CoT
+  file, and a CoT round trip.
+- **e `g4/lasso`.** Back from G5 (owner, 2026-12-07): 5.5's lasso
+  (`LassoSelectionReceiver`, `LassoSelectionDialog`,
+  `LassoContentProvider`) over `RegionShapeTool`, picking or removing a
+  package's items by an area drawn on the map. After G4.17. Gate: the
+  items inside a drawn area added to a package, and the ones outside
+  left out.
 
 #### G4.6, user icon sets
 
@@ -352,7 +563,11 @@ Each resolver is ported with its matching rules and destination, in
     it, vector MBTiles included: 5.5 draws those with takkernel's
     `GLVectorTiles` and its OMT and RBT styles (§G4.4b as built). Its
     pixel gate covers G4.4b's `mvt-line.mbtiles`;
-  - `ImportGRGResolver`;
+  - `ImportGRGResolver`, with 5.5's GRG overlay (added 2026-12-07,
+    owner): `GRGMapComponent`, `GRGMapOverlay`'s list in the Overlay
+    Manager, the image overlay outlines (`ImageOverlay`,
+    `GLImageOverlay`), `GRGDeepMapItemQuery` for clicks, and MCIA GRGs
+    (`MCIA_GRG`, `MCIAGRGMapOverlay`);
   - `ImportTilesetResolver` into `layers/`;
   - `ImportKMZPackageResolver`, for KMZs holding more than one kind of
     data.
@@ -394,12 +609,224 @@ Each resolver is ported with its matching rules and destination, in
     `SHPExportMarshal` and `GPXExportMarshal` (over `OGRExportMarshal`),
     plus `MissionPackageExportMarshal`, which shares G4.5c's builder.
   - Gate: an export → import round trip per format (CI).
+- **b `g4/export-media`.** Added 2026-12-07 (owner): the two exporters
+  5.5 registers outside `WktMapComponent`, `AttachmentExportMarshal`
+  ("Media", `CoTInfoMapComponent`) and `VideoExportMarshal` ("Video",
+  `VideoMapComponent`, over G4.7b's video aliases). Gate: an exported
+  attachment and video alias found in the result.
+- **c `g4/tile-capture`.** Added 2026-12-07 (owner): 5.5's
+  `tilecapture` (about 3,000 lines): `TileCapture` and its task over the
+  tile readers (GDAL, mobile, native, mosaic, multi-layer), and
+  `ImageryCaptureDialog` with its post-processing of imagery and map
+  items for a drawn area. Gate: a captured area's pixels against the
+  source imagery's.
+- **d `g4/image-capture`.** Added 2026-12-07 (owner): 5.5's
+  `imagecapture` (about 3,800 lines): `ImageDialog`, `CapturePP` and the
+  offscreen capture service, a drawn map area captured as an image,
+  with `GridTool`'s optional grid and labels, saved as an image or a
+  GRG. Gate: a captured image's pixels against the map's.
+- **e `g4/ftp-upload`.** Added 2026-12-07 (owner): 5.5's `ftp` (about
+  1,000 lines): `FtpUploader` and its store-file operation, files and
+  data packages sent to an FTP or FTPS server. FTPS certificates are
+  checked, as for remote import. Gate: an upload to a local FTPS test
+  server.
+
+#### G4.9, Map Layers
+
+Added 2026-12-07 (owner). 5.5's `layers` (about 15,000 lines). macTAK's
+basemaps come only from the launch config today, and G4.7a's imported
+imagery needs 5.5's chooser.
+
+- **a `g4/map-layers`.** `LayersManager`, `LayersManagerView` and the
+  Mobile, Native and Favorites lists (`MobileLayerSelectionAdapter`,
+  `NativeLayerSelectionAdapter`, `favorites`), `LayerZOrderControl`,
+  the scanners that find imagery (`ScanLayersService`, `ImageryScanner`),
+  transparency, outlines (`GLLayerOutlinesLayer`) and zoom to layer, as
+  SwiftUI over the facade.
+- **b `g4/online-layers`.** Online sources: 5.5's mobile source files
+  and `OnlineLayersManagerView`, WMS and WMTS servers
+  (`WMSPreferenceFragment`, `ExternalLayerDataImporter`), and Download
+  and Cache (`OnlineLayersDownloadManager`, `LayerDownloader`,
+  `wms/DownloadAndCacheService`) with `RegionShapeTool`'s area. HTTPS
+  certificates are checked, as for remote import.
+- **c `g4/map-controls`.** The whole `MapControlsOverlay` group:
+  illumination (`IlluminationDialog`), imagery transparency and
+  scaling, feature center labels, lollipops, legacy altitude rendering,
+  stars, and G4.4f's nadir toggle (which lands first, if G4.4f does).
+- **d `g4/grid-lines`.** Added 2026-12-07 (owner, from #347): 5.5's
+  `gridlines` (about 2,500 lines), its own "Grid Lines" overlay, not
+  part of the Map Controls group: `GridLinesOverlay` and
+  `GLGridLinesOverlay`, the MGRS zones and grid tiles (`GLZonesOverlay`,
+  `GLZoneRegion`, `GLGridTile`), the lat/long zones
+  (`GLLatLngZoneOverlay`), its Overlay Manager entry and visibility, and
+  `GridLinesPreferenceFragment`'s settings. Drawn in the engine host.
+- Gates: a chosen layer's pixels; an online source served by a local
+  test server; an area downloaded, then drawn with the server stopped;
+  the grid's pixels at a known view, within the 16.7 ms p95 frame gate.
+
+#### G4.10, 3D models and WFS
+
+Added 2026-12-07 (owner). Both are importers 5.5's app adds itself
+(`addImporterClass`), outside `GetKernelSorters`' list.
+
+- **a `g4/models`.** `model` (about 8,200 lines): `ModelImporter`,
+  `ModelMarshal`, `ModelContentHandler` and `ModelContentResolver`, the
+  Overlay Manager's Models entries and `ModelDetailsDropdownReceiver`,
+  drawn by the engine's model layer (in macTAK's build, unused so far).
+  5.5's detailed viewer (`viewer/`) is Android GL; ported as SceneKit
+  only if the engine's layer can't show it.
+- **b `g4/streaming-mesh`.** `StreamingMeshServiceImportUtil` and
+  `Cesium3DTilesServiceQuery`: streaming mesh services (Cesium 3D Tiles)
+  imported from their config.
+- **c `g4/wfs`.** `wfs` (about 870 lines): `WFSImporter`, `WFSMarshal`
+  and `WFSManager`, a WFS config into a feature layer.
+- Gates: a model's pixels; a 3D Tiles set and a WFS layer, each served
+  by a local test server.
+
+#### G4.11, route tools
+
+Added 2026-12-07 (owner): the "route tools" G4's roadmap entry names,
+and what G3.10 left out.
+
+- **a `g4/route-navigation`.** `RouteNavigator`,
+  `RouteNavigatorEngine` and `RouteNavigationManager` (about 2,800
+  lines), `NavigationInstrumentPanel` (about 1,100), and `routes/nav`
+  (about 2,500): cues and their expansion, feedback, zoom and scene
+  services, objective pairing, reroute. Driven by self (G3.4b). Likely
+  two PRs, the engine and the panel.
+- **b `g4/route-planners`.** `RoutePlannerManager`,
+  `RoutePlannerInterface2` and `ManualRoutePlannerInterface2`, the
+  options view, and route-around regions (`routes/routearound`, about
+  1,000 lines). 5.5 registers no planner itself; plugins do, so this
+  ports the framework and its UI.
+- **c `g4/route-extras`.** Routes embedded in markers (`_route`,
+  `MarkerIncludedRouteDetailHandler`), draw mode, dragging a whole line,
+  and dimming the other routes while one is edited.
+- Gates: a scripted self moving along a route reaches each checkpoint
+  with 5.5's cues; a route-around region's area in a test planner's
+  request; an embedded route's round trip through CoT.
+- 5.5's `navigation` package is the nav buttons and tool loadouts, not
+  route navigation; it isn't part of G4.11.
+
+#### G4.12, rubbersheeting
+
+Added 2026-12-07 (owner). 5.5's `rubbersheet` (about 7,600 lines),
+after G4.10, whose model loading it uses.
+
+- **a `g4/rubbersheet`.** `RubberSheetManager`, `RubberImage` and
+  `RubberModel` with their GL renderers, the edit tools
+  (`RubberSheetEditTool`, `RubberModelEditTool`), the Overlay Manager
+  entry with its Import button, the image and model drop-downs, and
+  export (`ExportGRGTask`, `ExportOBJTask`). Likely two PRs, images
+  then models.
+- **b `g4/vehicles`.** Added 2026-12-07 (owner): 5.5's `vehicle`
+  (about 7,300 lines): `VehicleShape` outlines and `VehicleModel`
+  models placed on the map, `VehicleRotationTool` and
+  `VehicleModelEditTool` (over `RubberModelEditTool`), the details view,
+  `VehicleModelDetailHandler` for CoT, and the vehicle palette G3.9 left
+  out.
+- Gates: a fitted image's pixels; a GRG export → import round trip; a
+  placed vehicle's pixels and its CoT round trip.
+
+#### G4.13, track history
+
+Added 2026-12-07 (owner). 5.5's `track` (about 12,800 lines).
+
+- **a `g4/breadcrumbs`.** `BreadcrumbReceiver`, `CrumbDatabase` and
+  `TrackPolyline`: self's track recorded by default
+  (`toggle_log_tracks`), `track_infinite`, `track_prefix`.
+- **b `g4/track-history`.** `TrackHistoryDropDown` and its views: the
+  list, search and details, tracks drawn on the map.
+- **c `g4/track-export`.** `ExportTrackHistoryTask` and
+  `TrackExportDialog`: KML, KMZ, GPX and CSV.
+- **d `g4/server-tracks`.** `QueryUserTracksOperation` and
+  `PostUserTracksOperation` against a TAK Server, certificates checked.
+- Gates: a recorded track's points; an export → import round trip; a
+  server's track history from a local test server.
+
+#### G4.14, marker attachments
+
+Added 2026-12-07 (owner). 5.5's `attachment` (about 3,300 lines), and
+from `image` only what attachments need (owner): G4.8b's media exporter
+comes after it.
+
+- **a `g4/attachments`.** `AttachFileTask`, `AttachmentBroadcastReceiver`
+  and `AttachmentMapOverlay`: files and photos attached to a marker,
+  kept in 5.5's attachments folder by uid, listed in the Overlay
+  Manager; the badges (`AttachmentBillboardLayer`); sending them
+  (`DeleteAfterSendCallback`).
+- **b `g4/attachment-viewer`.** From `image`: `ImageGalleryReceiver`
+  with its file adapter (`ImageGalleryBaseAdapter`,
+  `ImageGalleryFileAdapter`), `ImageDropDownReceiver` and
+  `ImageDetailsView` for one image, and `ExifHelper` for its metadata,
+  as SwiftUI. Image markup (`ImageEditReceiver`, `quickpic`), NITF,
+  360° images and the rest of `image` stay in G6's long tail.
+- Gates: an attachment kept with its marker across a relaunch; its
+  badge's pixels; a sent attachment received by a second client.
+
+#### G4.15, the TAK.gov link
+
+Added 2026-12-07 (owner). 5.5's `eud` (about 1,900 lines), after G4.4d
+and G4.9, which it feeds.
+
+- **`g4/takgov-link`.** `EudRegistrationWorkflow` and
+  `EudApiWorkflowUI`: the OAuth device sign-in, its tokens kept in the
+  Keychain where 5.5 uses encrypted preferences
+  (`EncryptedPreferencesOAuthDataStore`); `EudApiClient`'s map source
+  sync, imagery into Map Layers and terrain into tiled terrain, synced
+  sources removed when tak.gov drops them; the preference screen.
+- Left out: `EudApiProductProvider`'s products and plugin updates,
+  which are Android packages (as G4.7d).
+- Gate: sign-in and sync against a local test server standing in for
+  tak.gov; never tak.gov itself in CI.
+
+#### G4.16, hashtags
+
+Added 2026-12-07 (owner). 5.5's `hashtags` (about 3,400 lines).
+
+- **a `g4/hashtags`.** `HashtagManager` and its content types, tags
+  parsed from remarks (`RemarksLayout`, `HashtagEditText`,
+  `HashtagDialog`), sticky hashtags, attachments' tags
+  (`AttachmentHashtagListener`, after G4.14).
+- **b `g4/hashtag-overlay`.** The Hashtags overlay in the Overlay
+  Manager, `HashtagSearch` and sort modes, delete by tag; and a data
+  package's remarks tags copied onto each item on import, the gap G4.5b
+  noted.
+- Gates: a tagged marker found by its tag; an imported package's items
+  carrying its tags.
+
+#### G4.17, drawing tools
+
+Added 2026-12-07 (owner). The rest of 5.5's `drawing` (about 17,300
+lines with G4.5d's part) and `editableShapes` (about 6,300), after
+G4.5d. Best built before G4.8's exports, which carry shapes.
+
+- **a `g4/drawing-toolbar`.** `DrawingToolsToolbar` and
+  `DrawingPreferences`; the creation tools (`ShapeCreationTool`,
+  `CircleCreationTool`, `DrawingEllipseCreationTool`,
+  `DrawingRectangleCreationTool`) and freehand
+  (`TelestrationTool`).
+- **b `g4/shape-edit`.** The edit tools (`ShapeEditTool`,
+  `DrawingCircleEditTool`, `DrawingEllipseEditTool`,
+  `DrawingRectangleEditTool`) over `editableShapes`' handles, and the
+  details views made editable (name, colour, fill, line style, centre,
+  radii, labels).
+- **c `g4/tactical-graphics`.** `drawing/milsym`: tactical graphics and
+  markers drawn with the 2525 renderer G3.9 uses, their palette and
+  details. Range and bearing details (`ShapeMsdDetailHandler`).
+- **d `g4/bpha`.** 5.5's `bpha`: the Battle Position Holding Area
+  rectangle and its grid.
+- Gates: a drawn shape's pixels and its CoT; an edit kept across a
+  relaunch; a tactical graphic's pixels.
 
 #### The exit
 
 - **a `g4/exit-fixtures`.** One file per resolver, plus a mission
   package that holds one of each (§Fixtures), checked in with
-  their licences.
+  their licences. From G4.9–G4.13: an imagery source file, a 3D model,
+  a WFS config, a rubbersheet image and a recorded track; from
+  G4.14–G4.16, a marker with an attachment and a tagged marker; a CoT
+  file with each shape type and a KML imported as shapes.
 - **b `g4/exit-reference`.** ATAK-CIV 5.5.1.10 built from the pin. The
   owner adds an Android emulator to VMPal (File › Add Phone or Tablet…,
   which only the owner can do). A script installs ATAK there with
@@ -409,6 +836,8 @@ Each resolver is ported with its matching rules and destination, in
 - **c `g4/exit-run`.** `make g4-exit`, scripted with the app's
   `--exit-script` as G3's was. It imports the same fixtures into macTAK
   from a clean start and checks the result against b's record.
+- The same run, over the fixtures built so far, is the checkpoint in
+  the build order (step 6).
 - Then a docs PR closes G4.
 
 ### Fixtures
@@ -2016,7 +2445,7 @@ The app makes the store (`fileinfodb.sqlite` per suite) and the watcher, and sta
 
 **Not as 5.5:**
 
-- **Map Select** is greyed out until G4.5c3. **Send, Download, the transfer log and Lasso** are greyed out until G5.
+- **Map Select** is greyed out until G4.5c3. **Send, Download and the transfer log** are greyed out until G5; **Lasso** until G4.5e.
 - **Header buttons.** The Overlay Manager here is a sidebar tree, so a package's header buttons (Edit, Add, Save, Delete Contents) are in a menu on its row, and a file's long press is its context menu.
 - **The discard prompt** asks at quit: the sidebar's Overlay Manager is never closed.
 - **Images and attachments.** macTAK has no image viewer or attachments gallery: an image, or a file with no handler, opens in the system's app, and an attached item's attachments open as its folder.

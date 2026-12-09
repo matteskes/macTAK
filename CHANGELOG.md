@@ -227,6 +227,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The G4 plan gains the rest of ATAK 5.5's elevation (`docs/roadmap.md`,
+  `dev/g4/NOTES.md`). G4.4c is DTED streaming: missing level 0 cells
+  under the view downloaded from the elevation server, 5.5's two
+  settings and its Elevation Downloader. G4.4d is tiled terrain:
+  streaming-tiles configs and terrain tile containers imported as
+  elevation sources, 5.5's Elevation Manager and DTED coverage outlines.
+  G4.4e is elevation use: Force DTED Elevation, and Pull Elevation Mode
+  with the coordinate entry dialog it needs. G4.4f is the elevation
+  overlays: terrain slope, heat map, the nadir toggle, viewshed and
+  contour lines, with 5.5's three-tab viewshed tool. G4.4g is the route
+  elevation profile: the chart, seeker, totals, self on the route, and
+  viewshed and line of sight from the seeker.
+- The G4 plan also gains G4.9–G4.13 and more of G4.8 from ATAK 5.5:
+  Map Layers with the whole Map Controls group (G4.9); 3D models and
+  WFS (G4.10); route tools, including route navigation (G4.11);
+  rubbersheeting (G4.12); track history (G4.13); and Tile Capture with
+  the media and video exporters (G4.8).
+- The G4 plan also gains marker attachments with the image viewer they
+  need (G4.14), the TAK.gov link for synced map sources (G4.15),
+  hashtags (G4.16), vehicle shapes (G4.12), and Image Capture and FTP
+  upload (G4.8).
+- The G4 plan also gains drawing shapes: shapes received by CoT
+  (G4.5d), KML imported as shapes (G4.2d), the drawing tools (G4.17);
+  and 5.5's GRG overlay (G4.7a).
+- The G4 plan also gains 5.5's grid lines (G4.9d, from #347).
+- The G4 plan gains a build order, with shapes first among the new
+  work and a checkpoint run halfway; the data package lasso moves back
+  from G5 as G4.5e.
 - The graphics canary's descriptor check (`GraphicsSelfTest`, issue
   131) runs one open-decode-recycle round before counting. On some Macs
   the first decode starts the AWT toolkit, whose Metal pipeline keeps the
