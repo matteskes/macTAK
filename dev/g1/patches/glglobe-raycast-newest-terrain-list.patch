@@ -1,0 +1,17 @@
+--- a/tmp/takeng-src/cpp/renderer/core/GLGlobe.cpp
++++ b/tmp/takeng-src/cpp/renderer/core/GLGlobe.cpp
+@@ -1888,7 +1888,13 @@
+             // remove entries from the visible list from the stale list
+             for(const auto gltile : this->offscreen.visibleTiles.value)
+                 staleTiles.erase(gltile.tile.get());
+-            this->offscreen.terrainTiles2 = &this->offscreen.computeContext[terrain_read_idx].terrainTiles;
++            // macTAK #340: point the ray cast's list at the tiles just locked.
++            // The read buffer holds the previous list, and nothing re-points
++            // terrainTiles2 when the cull swaps the buffers, so after the
++            // last update the ray cast and the mesh elevation lookup read
++            // the list from one update earlier until the terrain changes
++            // again. The write buffer is only rewritten here, under this lock.
++            this->offscreen.terrainTiles2 = &this->offscreen.computeContext[terrain_write_idx].terrainTiles;
+             this->offscreen.lastVersion.terrain = terrainTilesVersion;
+             this->offscreen.lastVersion.scene = sceneModelVersion;
+             this->offscreen.terrainFetch++;

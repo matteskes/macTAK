@@ -2610,3 +2610,29 @@ at 150 degrees); with the fix it stops at 75.
   locally, and on CI. Fix: the handler registers a JVM shutdown hook that
   removes the listener (hooks run before the native destructors), and
   `stop()` takes the hook away again. With it the test passes, 3 runs in 3.
+- **4 — terrain hit tests read the list from one update earlier**
+  (2026-12-08, #340). `dted.sh` (`live`, `mixed-far`) and `elevation.sh`
+  (DTED leg) failed now and then on CI's ANGLE render job: the ray cast
+  at the screen centre hit the terrain mesh at 0 m, where the elevation
+  source gave 517.73 m. Diagnostics on #344 cleared the terrain service:
+  the failing `live` run fetched every tile with data, stamped with the
+  current source version, and handed the renderer L11 with the DTED
+  heights. The fault is in `GLGlobe::drawTerrain`: on each terrain update
+  it locks the new tiles into the write buffer of its two compute
+  buffers and points `offscreen.terrainTiles2` at the read buffer, which
+  holds the previous list. The cull then swaps the buffers
+  (`tileCullFboReadIdx++`), and nothing re-points `terrainTiles2`. With
+  `glmapview.surface-rendering-v2` off (macTAK sets 0, as 5.5 does on
+  Android), every `RayCast` inverse falls through to
+  `intersectWithTerrainTiles(terrainTiles2)`, and
+  `getTerrainMeshElevation` reads it too. When the update that brings the
+  heights is the last one before the map rests, the lookups stay on the
+  old flat tiles until the terrain changes again, so it flakes with
+  timing. Fix: `../g1/patches/glglobe-raycast-newest-terrain-list.patch`
+  points `terrainTiles2` at the write buffer, the tiles just locked; that
+  buffer is only rewritten at the next update, under the same lock.
+  Seen while reading it, not changed: on macOS the CPU cull
+  (`cullTerrainTiles_cpu`) never marks a buffer processed (only the PBO
+  path's `setVisibleTerrainTiles` does, and `__APPLE__` compiles it out),
+  so the cull runs on every frame and the drawn tiles alternate between
+  the newest and the previous list.
