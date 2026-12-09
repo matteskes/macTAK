@@ -1038,6 +1038,13 @@ jobs:
       - name: actionlint (all workflow files)
         uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
 
+      - name: Actions pinned to a commit SHA (dev/check-pinned-actions.sh)
+        # The repo requires SHA-pinned actions (Actions settings); this
+        # names the file and line where GitHub only fails the run. Runs on
+        # every PR (no changes guard): it takes under a second, and the
+        # changes job does not watch .github/ outside workflows/.
+        run: bash dev/check-pinned-actions.sh
+
       - name: Transplant jar integrity (make check-transplants)
         # Every committed transplant jar must be listed in its SHA256SUMS
         # and match it; an unlisted jar fails too. Runs on every PR (no

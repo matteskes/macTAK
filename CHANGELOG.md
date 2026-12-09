@@ -510,6 +510,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- GitHub Actions must be pinned to a full commit SHA. The repo's Actions
+  settings now require it, and fork PRs from every outside contributor
+  wait for approval before their workflows run (2026-12-09).
+  `dev/check-pinned-actions.sh` (`make lint`, CI's lint job on every PR)
+  names each `uses:` under `.github/` that points at a tag or branch;
+  local actions and Docker images pinned by digest pass.
 - Remote import checks HTTPS certificates (G4.1d). ATAK 5.5 accepts any
   certificate for KML Link and HTTP URL downloads, then sends the saved
   password; macTAK refuses a certificate the Mac doesn't trust, or, for a
