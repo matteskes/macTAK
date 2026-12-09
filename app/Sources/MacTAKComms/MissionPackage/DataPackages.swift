@@ -89,8 +89,12 @@ public final class DataPackages: ObservableObject {
     /// The CoT of map items not on the map, read from their packages once.
     private var extracted: [String: ExtractedItem] = [:]
 
-    /// The overlay's toast: a notice titled "Data Package".
-    public var notify: ((String) -> Void)?
+    /// Posts the overlay's toast: a notice titled "Data Package", under
+    /// the id given, with the text.
+    public var postNotice: ((_ id: String, _ text: String) -> Void)?
+    /// toast's START and END: the five ids its notices take in turn.
+    static let toastIds = 62222...62226
+    private var nextToastId = DataPackages.toastIds.lowerBound
     /// Toast.makeText.
     public var toast: ((String) -> Void)?
     /// MissionPackageBaseTask.onCancelled: "Failed to process Data
@@ -112,6 +116,19 @@ public final class DataPackages: ObservableObject {
 
     public init(io: MissionPackageFileIO) {
         self.io = io
+    }
+
+    /// MissionPackageMapOverlay.toast: `text` as a "Data Package" notice,
+    /// under the next of its five ids.
+    public func notify(_ text: String) {
+        postNotice?(reserveToastId(), text)
+    }
+
+    /// toast's `next++`: the id for the next notice, back to START after END.
+    private func reserveToastId() -> String {
+        let id = nextToastId
+        nextToastId = id >= Self.toastIds.upperBound ? Self.toastIds.lowerBound : id + 1
+        return String(id)
     }
 
     // MARK: - the list
@@ -332,7 +349,7 @@ public final class DataPackages: ObservableObject {
     public func addMapItems(_ uid: String, includeAttachments: Bool, _ uids: [String]) {
         guard groups[uid] != nil else {
             NSLog("DataPackages: Unable to find group \(uid) to add map items")
-            notify?("Unable to add map items to Data Package…")
+            notify("Unable to add map items to Data Package…")
             return
         }
         guard !uids.isEmpty else { return }
@@ -350,7 +367,7 @@ public final class DataPackages: ObservableObject {
                 }
             }
         }
-        if attachments > 0 { notify?("Added \(attachments) attachments for selected map items") }
+        if attachments > 0 { notify("Added \(attachments) attachments for selected map items") }
     }
 
     /// AttachmentManager.getAttachments: the files in attachments/<uid>/.
@@ -371,7 +388,7 @@ public final class DataPackages: ObservableObject {
             }
             let file = URL(fileURLWithPath: path)
             if file.standardizedFileURL.path == URL(fileURLWithPath: group.manifest.path).standardizedFileURL.path {
-                notify?("Cannot add Data Package to itself: \(file.lastPathComponent)")
+                notify("Cannot add Data Package to itself: \(file.lastPathComponent)")
                 continue
             }
             var added = false
@@ -503,7 +520,7 @@ public final class DataPackages: ObservableObject {
         var next = groups
         next[uid] = group
         set(next)
-        notify?((updated ? "Data Package updated: " : "Data Package added: ") + (manifest.name ?? Self.packageName))
+        notify((updated ? "Data Package updated: " : "Data Package added: ") + (manifest.name ?? Self.packageName))
     }
 
     /// remove(file): MissionPackageReceiver.uiRemove, a package file gone
@@ -528,7 +545,7 @@ public final class DataPackages: ObservableObject {
             try? FileManager.default.removeItem(atPath: group.manifest.path)
             env.files.delete(URL(fileURLWithPath: group.manifest.path))
         }
-        if toast { notify?("Deleting Data Package…") }
+        if toast { notify("Deleting Data Package…") }
     }
 
     /// delete(true): Leave Contents.
@@ -579,7 +596,7 @@ public final class DataPackages: ObservableObject {
         guard let item = item(uid, manifestUid: manifestUid) else { return }
         if fromPackage {
             removeItem(uid, manifestUid: manifestUid)
-            notify?("Removing item from package…")
+            notify("Removing item from package…")
         }
         if fromMap { removeContent(item) }
     }

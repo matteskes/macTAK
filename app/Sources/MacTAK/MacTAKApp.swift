@@ -8,7 +8,9 @@
 // inspector) and the Overlay Manager (G3.11: the map's items by kind, shown
 // or hidden; the range and bearing lines are listed there). File › Import…
 // is 5.5's Import Manager (G4.1c): imported files go into the file
-// overlays, which the Overlay Manager lists under File Overlays.
+// overlays, which the Overlay Manager lists under File Overlays. A tak://
+// link opened with the app (a TAK Portal's enroll or preference link) is
+// asked about over the map (G3.2f, TakLinks).
 //
 // `--settings-suite NAME` keeps this copy's settings (self details,
 // servers, mesh) in the defaults suite NAME instead of the app's own, its
@@ -58,6 +60,7 @@ struct MacTAKApp: App {
                 .modifier(ImportCancelledAlert(manager: delegate.importManager))
                 .modifier(NetworkResourcesUIModifier(presenter: delegate.networkUI))
                 .modifier(OptionalDataPackagesDialogs(ui: delegate.dataPackagesUI))
+                .modifier(TakLinkDialogs(links: delegate.links))
                 .frame(minWidth: 720, minHeight: 480)
         }
         .defaultSize(width: 1200, height: 800)
@@ -108,6 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The servers, their certificates in the login keychain (G3.2), and
     /// the commo client the mesh shares.
     let connections: ServerConnections
+    /// The tak:// links opened with the app, asked about over the map (G3.2f).
+    let links: TakLinks
     /// The room the Chat window shows.
     let chatSelection = ChatSelection()
     /// How positions and altitudes show (G3.6b), and the geoid for MSL.
@@ -208,8 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return MissionPackageFileIO(env: MissionPackageEnvironment(atakRoot: atakDir, resolvers: resolvers,
                                                                            files: files),
                                             registry: resolvers.registry) { [me] in
-                    let callsign = { MainActor.assumeIsolated { me.details.callsign } }
-                    return Thread.isMainThread ? callsign() : DispatchQueue.main.sync(execute: callsign)
+                    Self.onMain { me.details.callsign }
                 }
             }
             missionPackages = packages
@@ -230,19 +234,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { @MainActor in networkUI.toast(text) }
             }
             // the KMZ resolver's ogr.Open (G4.2a): the engine is main-thread only
-            resolvers.ogrDriverName = { [weak host] path in
-                let open = { MainActor.assumeIsolated { host?.ogrDriverName(path) } }
-                return Thread.isMainThread ? open() : DispatchQueue.main.sync(execute: open)
-            }
+            resolvers.ogrDriverName = { [weak host] path in Self.onMain { host?.ogrDriverName(path) } }
             // the FalconView resolvers' Access query (G4.3), on the main thread too
             resolvers.msAccessHasRows = { [weak host] path, table in
-                let query = { MainActor.assumeIsolated { host?.msAccessHasRows(path, table: table) ?? false } }
-                return Thread.isMainThread ? query() : DispatchQueue.main.sync(execute: query)
+                Self.onMain { host?.msAccessHasRows(path, table: table) ?? false }
             }
             // the MVT resolvers' parse (G4.4b), on the main thread too
             resolvers.featureContentParses = { [weak host] path, hint in
-                let parse = { MainActor.assumeIsolated { host?.featureContentParses(path, hint: hint) ?? false } }
-                return Thread.isMainThread ? parse() : DispatchQueue.main.sync(execute: parse)
+                Self.onMain { host?.featureContentParses(path, hint: hint) ?? false }
             }
             overlays.notifier = notices
             overlays.fit = { [host] points in host.goTo(points, altitude: nil, marker: false, point: false) }
@@ -285,6 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         connections = ServerConnections(settings: settings, identities: .login, me: me, mesh: mesh,
                                         chatStore: chatStore, mapItemStore: mapItemStore)
+        links = TakLinks(connections: connections, details: details)
         connections.overlays.files = host.fileOverlays
         connections.overlays.geoPackages = host.geoPackages
         connections.overlays.resources = networkResources
@@ -336,12 +336,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let packages = missionPackages {
             let list = DataPackages(io: packages)
             let overlays = connections.overlays, notices = notices, networkUI = networkUI
-            var next = 0
-            // MissionPackageMapOverlay.toast: a notice titled "Data Package", ids in turn
-            list.notify = { text in
-                next = (next + 1) % 100
-                notices.post(id: "datapackage-\(next)", title: DataPackages.packageName, message: text, tone: .white,
-                             zoomTo: nil)
+            // MissionPackageMapOverlay.toast: a notice titled "Data Package"
+            list.postNotice = { id, text in
+                notices.post(id: id, title: DataPackages.packageName, message: text, tone: .white, zoomTo: nil)
             }
             list.toast = { text in networkUI.toast(text) }
             list.removeMapItem = { uid in overlays.removeMapItem(uid) }
@@ -445,6 +442,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let exitScript { runExit(exitScript) }
     }
 
+    /// The tak:// links macOS opens with the app (Info.plist's
+    /// CFBundleURLTypes), a launch by one included.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { links.open(url) }
+    }
+
     /// The exit run: the script, then the map fitted to the two points
     /// (once the map runs), or a quit after a cleanup.
     private func runExit(_ script: ExitScript) {
@@ -465,9 +468,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The script `--exit-script FILE` names; the app quits if it can't be read.
-    /// `body` on the main actor, from any thread (a data package's tasks
-    /// run off it, and the map's items live there).
+    /// `body` on the main actor, from any thread, waiting for its answer: a
+    /// data package's tasks and the import resolvers run off it, and the
+    /// map's items and the engine live there.
     nonisolated static func onMain<T>(_ body: @MainActor () -> T) -> T {
         if Thread.isMainThread { return MainActor.assumeIsolated { body() } }
         return withoutActuallyEscaping(body) { body in
@@ -475,6 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The script `--exit-script FILE` names; the app quits if it can't be read.
     private static func exitScript() -> ExitScript? {
         let arguments = CommandLine.arguments
         guard let flag = arguments.firstIndex(of: "--exit-script") else { return nil }

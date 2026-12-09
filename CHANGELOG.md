@@ -202,8 +202,69 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   log, so nothing cleared stays on disk. The chat's "data not saved"
   message names this setting.
 
+- `tak://` links (G3.2f), as 5.5 takes them: a TAK Portal's enroll and
+  preference links, or a QR code's, open in macTAK (`Info.plist` registers
+  the `tak` scheme, as 5.5's manifest does). Each is asked about over the
+  map in 5.5's words before anything happens, one at a time.
+  `tak://com.atakmap.app/enroll?host=…&username=…&token=…` asks "Would you
+  like to perform quick enrollment as … with the server …?"; Yes is a Quick
+  Connect (G3.2e) with the token as the password, as 5.5's
+  `CotMapComponent` calls `onEnrollmentOk`, and a failure is shown and
+  keeps no server.
+  `tak://com.atakmap.app/preference?key1=…&type1=…&value1=…` asks "Would
+  you like to apply the configuration from an external source?" and lists
+  what it sets; Yes sets them, read as 5.5's `PreferenceControl` reads
+  them (`string`, `boolean`, `integer`, `long`; no type is a string).
+  Unlike 5.5, which writes any key a link names, macTAK sets only the
+  preferences it keeps (the self details: callsign, team, role, custom
+  role, unit type, remarks and the reporting rates) and names the rest as
+  unused; a link can't reach the app's other settings. A link macTAK can't
+  use is refused with its reason, where 5.5 drops it silently, and nothing
+  prints the token, which 5.5 logs. 5.5's third link,
+  `com.atakmap.app/import`, isn't handled yet. A failed enrollment shows a
+  system error by its localized text, not its raw dump (`TakLinkTests`,
+  `TakLinksTests`, `ErrorTextTests`).
+
 ### Changed
 
+- The G4 plan gains the rest of ATAK 5.5's elevation (`docs/roadmap.md`,
+  `dev/g4/NOTES.md`). G4.4c is DTED streaming: missing level 0 cells
+  under the view downloaded from the elevation server, 5.5's two
+  settings and its Elevation Downloader. G4.4d is tiled terrain:
+  streaming-tiles configs and terrain tile containers imported as
+  elevation sources, 5.5's Elevation Manager and DTED coverage outlines.
+  G4.4e is elevation use: Force DTED Elevation, and Pull Elevation Mode
+  with the coordinate entry dialog it needs. G4.4f is the elevation
+  overlays: terrain slope, heat map, the nadir toggle, viewshed and
+  contour lines, with 5.5's three-tab viewshed tool. G4.4g is the route
+  elevation profile: the chart, seeker, totals, self on the route, and
+  viewshed and line of sight from the seeker.
+- The G4 plan also gains G4.9–G4.13 and more of G4.8 from ATAK 5.5:
+  Map Layers with the whole Map Controls group (G4.9); 3D models and
+  WFS (G4.10); route tools, including route navigation (G4.11);
+  rubbersheeting (G4.12); track history (G4.13); and Tile Capture with
+  the media and video exporters (G4.8).
+- The G4 plan also gains marker attachments with the image viewer they
+  need (G4.14), the TAK.gov link for synced map sources (G4.15),
+  hashtags (G4.16), vehicle shapes (G4.12), and Image Capture and FTP
+  upload (G4.8).
+- The G4 plan also gains drawing shapes: shapes received by CoT
+  (G4.5d), KML imported as shapes (G4.2d), the drawing tools (G4.17);
+  and 5.5's GRG overlay (G4.7a).
+- The G4 plan also gains 5.5's grid lines (G4.9d, from #347).
+- The G4 plan gains a build order, with shapes first among the new
+  work and a checkpoint run halfway; the data package lasso moves back
+  from G5 as G4.5e.
+- The graphics canary's descriptor check (`GraphicsSelfTest`, issue
+  131) runs one open-decode-recycle round before counting. On some Macs
+  the first decode starts the AWT toolkit, whose Metal pipeline keeps the
+  JBR's `shaders.metallib` open for the life of the process: one file
+  held once, not a leak, which turned the check red (66 → 67) on the
+  contributor's machine. The warm-up decodes its own file and shares one
+  `decodeOnce` helper with the 20 measured rounds; a real per-round leak
+  still fails (67 → 87 with `recycle()` removed), and so does a leak on a
+  file's first open. An unreadable `/dev/fd` now fails the check instead
+  of passing it. From Benjamin Hodgens's #305, which this replaces.
 - Multi-Select in the Overlay Manager first asks for the action, as ATAK
   5.5's "Choose Multi-Select Action" does: Edit Features (G4.2c3) or
   Delete.
@@ -326,9 +387,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   5.8.5, and `make check-deps`, `make test-render` and
   `make test-app-bundle` pass. `licenses/inventory.csv` and
   `THIRD-PARTY-NOTICES.md` name 5.8.5.
+- The notices take their ids as ATAK 5.5 hands them out (smell audit
+  2026-12-07, S3). Before, the file overlays, the GeoPackage importer and
+  Network Resources each kept their own counter, and DTED used a random
+  one. Now there is one `NotificationUtil.reserveNotifyId` for the file
+  overlays' and GeoPackage imports and DTED, and 5.5's
+  `NotificationIdRecycler` gives the overlays' and remote downloads'
+  error notices `SpatialDbContentSource`'s four ids in turn. The Data
+  Package notices take 5.5's five ids (62222–62226) in turn, where they
+  had cycled through 100; `DataPackages.notify` now reserves the id and
+  hands it to the app's `postNotice` hook, where the cycle had been in
+  `MacTAKApp`. `NotificationIdsTests` and a new `DataPackagesTests`
+  check cover it; the Data Package check fails on the old cycle.
+- `MacTAKApp`'s four hand-written "run on the main thread and wait" blocks
+  (the callsign, and the engine's OGR, Access and MVT checks for the
+  import resolvers) now call its `onMain` helper, as the data-package
+  hooks already did (S2). Behaviour is unchanged.
+- The sqlite pin moves to 3.55.0 (`Brewfile.lock.json`), Homebrew's new
+  release. CI's runners picked it up, and every engine build stopped at
+  the pin check (first seen on #344). The app ships Homebrew's
+  libsqlite3, the one SQLite for the engine, GDAL and PROJ. The GDAL/PROJ
+  dist, the engine with ANGLE, commo and gdal-java were rebuilt on
+  3.55.0, and `make check-deps`, `make test-render` and
+  `make test-app-bundle` pass. `licenses/inventory.csv` and
+  `THIRD-PARTY-NOTICES.md` name 3.55.0.
 
 ### Fixed
 
+- Terrain hit tests and the terrain mesh's height lookups could stay one
+  terrain update behind (#340). After each update the engine's GL globe
+  pointed the list they read at the previous tiles, so when the update
+  that brought new heights was the last one (the map at rest after DTED
+  loaded), a ray cast went on reading the old, flat tiles: 0 m where the
+  ground was at 517 m. It failed CI's DTED and elevation render checks
+  now and then and blocked unrelated PRs. A new engine patch,
+  `glglobe-raycast-newest-terrain-list.patch`, points that list at the
+  tiles just taken from the terrain service.
 - A contact on a team ATAK 5.5 doesn't list ("DarkGrey", "lightgrey",
   or a colour code such as "#FF123456") drew white; 5.5 reads it with
   Android's `Color.parseColor`, as macTAK now does. The marker colours

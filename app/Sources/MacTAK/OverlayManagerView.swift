@@ -644,7 +644,7 @@ final class OverlayManagerModel: ObservableObject {
         multiSelect = false
         defer { showDataPackages(tag.map { [$0] } ?? []) }
         guard !export.isEmpty else {
-            overlays.dataPackages?.notify?("No selected items support Data Package export")
+            overlays.dataPackages?.notify("No selected items support Data Package export")
             return
         }
         if let tag {
