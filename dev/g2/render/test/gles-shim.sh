@@ -5,7 +5,10 @@
 # does, because GL keeps the pointer past the call; glBufferData must still
 # take one. Bounds (issue 133): every Java (array, offset) entry point
 # throws IllegalArgumentException, as Android does, for a negative offset or
-# an array too short from the offset. Runs on a 16x16 ANGLE pbuffer.
+# an array too short from the offset. Buffers (issue 351): every Buffer
+# overload throws the same way when remaining() is short of what the call
+# reads or writes, and skips GL when it throws. Runs on a 16x16 ANGLE
+# pbuffer.
 #
 # Needs what dev/g2/render/run.sh needs (ANGLE-linked engine, JDK 21).
 set -euo pipefail
