@@ -290,11 +290,13 @@ smoke-window: angle
 # bash -n + shellcheck over the dev shell tree; markdownlint over the repo's
 # own docs ('!src/': the read-only upstream pin isn't held to our rules, and
 # CI's docs job lints only PR-changed *.md, so it never sees src either);
-# actionlint over the workflows. Optional tools absent on PATH are skipped.
+# actionlint over the workflows; every action pinned to a commit SHA.
+# Optional tools absent on PATH are skipped.
 lint:
 	@git ls-files -z 'dev/**/*.sh' 'app/*.sh' 'dev/g1/headless/atak-headless' | xargs -0 -n1 bash -n
 	@bash dev/check-trap-exec.sh
 	@bash dev/check-pipefail-grep.sh
+	@bash dev/check-pinned-actions.sh
 	@if command -v shellcheck >/dev/null 2>&1; then \
 		git ls-files -z 'dev/**/*.sh' 'app/*.sh' 'dev/g1/headless/atak-headless' | xargs -0 -n1 shellcheck -x; \
 	else \

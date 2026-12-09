@@ -367,7 +367,7 @@ public class GLES30 extends GLES20 {
     public static native void glBindBufferBase(int a0, int a1, int a2);
     public static void glTransformFeedbackVaryings(int a0, java.lang.String[] a1, int a2) { throw new UnsupportedOperationException("macTAK GLES shim: glTransformFeedbackVaryings (I[Ljava/lang/String;I)V"); }
     public static native void glGetTransformFeedbackVarying(int a0, int a1, int a2, int[] a3, int a4, int[] a5, int a6, int[] a7, int a8, byte[] a9, int a10);
-    public static native void glGetTransformFeedbackVarying(int a0, int a1, int a2, java.nio.IntBuffer a3, java.nio.IntBuffer a4, java.nio.IntBuffer a5, byte a6);
+    public static void glGetTransformFeedbackVarying(int a0, int a1, int a2, java.nio.IntBuffer a3, java.nio.IntBuffer a4, java.nio.IntBuffer a5, byte a6) { throw new UnsupportedOperationException("macTAK GLES shim: glGetTransformFeedbackVarying (IIILjava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;B)V (deprecated)"); }
     public static native void glGetTransformFeedbackVarying(int a0, int a1, int a2, java.nio.IntBuffer a3, java.nio.IntBuffer a4, java.nio.IntBuffer a5, java.nio.ByteBuffer a6);
     public static java.lang.String glGetTransformFeedbackVarying(int a0, int a1, int[] a2, int a3, int[] a4, int a5) { throw new UnsupportedOperationException("macTAK GLES shim: glGetTransformFeedbackVarying (II[II[II)Ljava/lang/String;"); }
     public static java.lang.String glGetTransformFeedbackVarying(int a0, int a1, java.nio.IntBuffer a2, java.nio.IntBuffer a3) { throw new UnsupportedOperationException("macTAK GLES shim: glGetTransformFeedbackVarying (IILjava/nio/IntBuffer;Ljava/nio/IntBuffer;)Ljava/lang/String;"); }

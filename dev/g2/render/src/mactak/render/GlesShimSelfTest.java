@@ -26,6 +26,11 @@ import java.nio.FloatBuffer;
  * without the checks reads past the array rather than writing into the
  * heap, and the canary fails cleanly instead of corrupting the JVM.
  *
+ * <p>The Buffer overloads throw the same way when {@code remaining()} is
+ * short of what the call reads or writes (issue 351). Those cases use a
+ * direct buffer larger than its limit, so a shim without the check reads
+ * or writes the slack past the limit, still inside the allocation.
+ *
  * <p>Exit: 0 PASS, 1 FAIL, 2 usage, 3 EGL init failed.
  */
 public final class GlesShimSelfTest {
@@ -47,6 +52,130 @@ public final class GlesShimSelfTest {
         } catch (IllegalArgumentException expected) {
             return true;
         }
+    }
+
+    /** True when {@code call} throws UnsupportedOperationException. */
+    private static boolean unsupported(Runnable call) {
+        try {
+            call.run();
+            return false;
+        } catch (UnsupportedOperationException expected) {
+            return true;
+        }
+    }
+
+    /**
+     * A direct buffer of {@code capacity} bytes with its limit at
+     * {@code limit} bytes: the bytes past the limit are slack, so a shim
+     * without the remaining() check reads or writes there instead of past
+     * the allocation.
+     */
+    private static ByteBuffer window(int capacity, int limit) {
+        ByteBuffer b = ByteBuffer.allocateDirect(capacity).order(ByteOrder.nativeOrder());
+        b.limit(limit);
+        return b;
+    }
+
+    private static int bufferSize() {
+        int[] size = new int[1];
+        GLES20.glGetBufferParameteriv(GLES20.GL_ARRAY_BUFFER, GLES20.GL_BUFFER_SIZE, size, 0);
+        return size[0];
+    }
+
+    private static int program(String vertex, String fragment) {
+        int prog = GLES20.glCreateProgram();
+        for (int[] s : new int[][] { { GLES20.GL_VERTEX_SHADER, 0 }, { GLES20.GL_FRAGMENT_SHADER, 1 } }) {
+            int sh = GLES20.glCreateShader(s[0]);
+            GLES20.glShaderSource(sh, s[1] == 0 ? vertex : fragment);
+            GLES20.glCompileShader(sh);
+            GLES20.glAttachShader(prog, sh);
+            GLES20.glDeleteShader(sh);
+        }
+        GLES20.glLinkProgram(prog);
+        return prog;
+    }
+
+    /**
+     * Issue 351: Android's remaining() checks on the Buffer overloads, and
+     * the related shim findings. Element counts come from the call; a Buffer
+     * of any type is measured in bytes.
+     */
+    private static void bufferBounds() {
+        check(rejects(() -> GLES20.glUniform4fv(0, 1, window(64, 12).asFloatBuffer())),
+                "glUniform4fv rejects a FloatBuffer with 3 floats remaining for count 1");
+        check(rejects(() -> GLES20.glDeleteBuffers(2, window(64, 4).asIntBuffer())),
+                "glDeleteBuffers rejects an IntBuffer with 1 name remaining for n = 2");
+        check(rejects(() -> {
+            FloatBuffer f = window(64, 32).asFloatBuffer();
+            f.position(5);
+            GLES20.glVertexAttrib4fv(0, f);
+        }), "glVertexAttrib4fv counts from the position: 3 floats left of 8 is too few");
+
+        final int[] vbo = new int[1];
+        GLES20.glGenBuffers(1, vbo, 0);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo[0]);
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, 4, null, GLES20.GL_STATIC_DRAW);
+        check(rejects(() -> GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, 16, window(64, 8), GLES20.GL_STATIC_DRAW)),
+                "glBufferData rejects 8 bytes remaining for size 16");
+        check(rejects(() -> GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, 16,
+                        ByteBuffer.wrap(new byte[16]).asReadOnlyBuffer(), GLES20.GL_STATIC_DRAW))
+                        && bufferSize() == 4,
+                "glBufferData with a Buffer GL can't reach throws and skips the GL call (size stays 4)");
+        check(rejects(() -> GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, 4, window(64, 2).asCharBuffer(), GLES20.GL_STATIC_DRAW)),
+                "glBufferData counts a CharBuffer in bytes: 1 char is too few for size 4");
+        check(!rejects(() -> GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, 4, window(64, 4).asCharBuffer(), GLES20.GL_STATIC_DRAW))
+                        && bufferSize() == 4,
+                "glBufferData accepts a direct CharBuffer with 2 chars for size 4");
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glDeleteBuffers(1, vbo, 0);
+
+        check(rejects(() -> GLES20.glDrawElements(GLES20.GL_POINTS, 6, GLES20.GL_UNSIGNED_SHORT, window(64, 10).asShortBuffer())),
+                "glDrawElements rejects 5 indices remaining for count 6");
+        check(!rejects(() -> GLES20.glDrawElements(GLES20.GL_POINTS, 6, GLES20.GL_UNSIGNED_SHORT, window(64, 12).asShortBuffer())),
+                "glDrawElements accepts exactly 6 indices");
+
+        check(rejects(() -> GLES20.glReadPixels(0, 0, 2, 2, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, window(64, 15))),
+                "glReadPixels rejects 15 bytes for 2x2 RGBA (needs 16)");
+        check(!rejects(() -> GLES20.glReadPixels(0, 0, 2, 2, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, window(64, 16))),
+                "glReadPixels accepts exactly 16 bytes for 2x2 RGBA");
+
+        final int[] tex = new int[1];
+        GLES20.glGenTextures(1, tex, 0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0]);
+        check(rejects(() -> GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGB, 1, 2, 0,
+                        GLES20.GL_RGB, GLES20.GL_UNSIGNED_BYTE, window(64, 6))),
+                "glTexImage2D 1x2 RGB rejects 6 bytes (rows pad to the 4-byte unpack alignment: needs 7)");
+        check(!rejects(() -> GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGB, 1, 2, 0,
+                        GLES20.GL_RGB, GLES20.GL_UNSIGNED_BYTE, window(64, 7))),
+                "glTexImage2D 1x2 RGB accepts 7 bytes");
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+        GLES20.glDeleteTextures(1, tex, 0);
+
+        final java.nio.IntBuffer viewport = window(64, 20).asIntBuffer();
+        viewport.position(1);
+        check(!rejects(() -> GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, viewport)) && viewport.get(4) == 16,
+                "glGetIntegerv(GL_VIEWPORT) accepts an IntBuffer with 4 ints left from the position");
+        final java.nio.IntBuffer name = java.nio.IntBuffer.allocate(1);
+        check(!rejects(() -> GLES20.glGenBuffers(1, name)) && name.get(0) != 0,
+                "glGenBuffers accepts an array-backed IntBuffer of 1");
+        GLES20.glDeleteBuffers(1, name);
+
+        final int prog = program("#version 300 es\nvoid main() { gl_Position = vec4(0.0); }\n",
+                "#version 300 es\nprecision mediump float;\nuniform uvec4 u;\nout vec4 c;\nvoid main() { c = vec4(u); }\n");
+        final int loc = GLES20.glGetUniformLocation(prog, "u");
+        check(loc >= 0 && rejects(() -> GLES30.glGetUniformuiv(prog, loc, window(64, 4).asIntBuffer())),
+                "glGetUniformuiv rejects 1 int remaining for a uvec4 (sized from the uniform's type)");
+        check(loc >= 0 && !rejects(() -> GLES30.glGetUniformuiv(prog, loc, window(64, 16).asIntBuffer())),
+                "glGetUniformuiv accepts 4 ints for a uvec4");
+        GLES20.glDeleteProgram(prog);
+
+        check(rejects(() -> GLES20.glGetActiveUniform(0, 0, new int[1], 1, new int[1], 0)),
+                "glGetActiveUniform (String form) rejects a size offset past the array");
+        check(unsupported(() -> GLES30.glGetTransformFeedbackVarying(0, 0, 0, null, null, null, (byte) 0)),
+                "glGetTransformFeedbackVarying's byte overload throws UnsupportedOperationException");
+        // Last: a shim without the null check dereferences NULL here and kills the JVM.
+        check(rejects(() -> GLES20.glGetActiveAttrib(0, 0, null, 0, new int[1], 0)),
+                "glGetActiveAttrib (String form) rejects a null size array");
     }
 
     public static void main(String[] args) {
@@ -106,6 +235,7 @@ public final class GlesShimSelfTest {
         final int[] viewport = new int[5];
         check(!rejects(() -> GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, viewport, 1)) && viewport[3] == 16 && viewport[4] == 16,
                 "glGetIntegerv(GL_VIEWPORT) accepts 4 ints from the offset and writes them there");
+        bufferBounds();
         check(NativeEgl.getGlError() == 0, "no GL error raised");
 
         NativeEgl.release();
