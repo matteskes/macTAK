@@ -146,7 +146,7 @@ public final class ServerConnections: ObservableObject {
     public func start() throws {
         guard client == nil else { return }
         items.startKeeping()
-        let client = try CommoClient(uid: uid, callsign: callsign)
+        let client = try CommoClient(uid: uid, callsign: callsign, meshKeys: savedMeshKeys())
         self.client = client
         listener = Task { [weak self] in
             for await event in client.events { self?.handle(event) }
@@ -176,6 +176,38 @@ public final class ServerConnections: ObservableObject {
         upEndpoints.removeAll()
         for server in servers { status[server.id] = .off }
         items.removeHeard()
+    }
+
+    // MARK: - the mesh key (G5, #310)
+
+    /// 5.5's `networkMeshKey` preference changing (CommsMapComponent's
+    /// listener): a value of any length but 64 is saved as "", which turns
+    /// encryption off; then rekey() sets the saved key on the running
+    /// client, or no key. Throws when the Keychain can't save it.
+    public func setMeshKey(_ value: String) throws {
+        try identities.saveMeshKey(MeshKey.saved(value))
+        guard let client else { return }
+        let keys = savedMeshKeys()
+        Task {
+            do {
+                try await client.setCryptoKeys(keys)
+            } catch {
+                NSLog("ServerConnections: error during setkey \(keys == nil ? "without" : "with") key: \(error)")
+            }
+        }
+    }
+
+    /// Whether a mesh key is saved: the mesh is encrypted.
+    public var hasMeshKey: Bool { savedMeshKeys() != nil }
+
+    /// rekey()'s read of the saved key: its split, or nil for no key.
+    private func savedMeshKeys() -> MeshKey.Keys? {
+        do {
+            return MeshKey.keys(from: try identities.meshKey())
+        } catch {
+            NSLog("ServerConnections: the mesh key can't be read, so the mesh is in the clear: \(error)")
+            return nil
+        }
     }
 
     // MARK: - the list

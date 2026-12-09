@@ -87,6 +87,30 @@ extension CommoClient {
     /// The interfaces the mesh runs on.
     public var meshInterfaces: [String] { mesh.map { $0.interfaces.keys.sorted() } ?? [] }
 
+    /// Encrypt the mesh with these keys, or turn encryption off with nil
+    /// (G5, #310; commo_shim.h's mactak_commo_set_crypto_keys). Throws, and
+    /// leaves the keys as they were, unless each key is 32 bytes and the
+    /// two differ, as commo's Java binding does.
+    public func setCryptoKeys(_ keys: MeshKey.Keys?) throws {
+        try CommoClient.setCryptoKeys(keys, on: live())
+    }
+
+    static func setCryptoKeys(_ keys: MeshKey.Keys?, on commo: OpaquePointer) throws {
+        guard let keys else {
+            try CommoClient.check { err, len in mactak_commo_set_crypto_keys(commo, nil, 0, nil, 0, err, len) }
+            return
+        }
+        try keys.auth.withUnsafeBytes { auth in
+            try keys.crypto.withUnsafeBytes { crypto in
+                try CommoClient.check { err, len in
+                    mactak_commo_set_crypto_keys(commo, auth.bindMemory(to: UInt8.self).baseAddress, auth.count,
+                                                 crypto.bindMemory(to: UInt8.self).baseAddress, crypto.count,
+                                                 err, len)
+                }
+            }
+        }
+    }
+
     private func inbound(_ commo: OpaquePointer, _ name: String, _ port: Int,
                          _ groups: [String]) throws -> String {
         var cStrings = groups.map { strdup($0) }

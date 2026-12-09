@@ -4361,3 +4361,92 @@ are refused. A/B, each test alone under AddressSanitizer
 
 B, all of `MagneticModelFileTests` and `RangeBearingTests` under
 AddressSanitizer: 19 tests, 0 failures, no reports.
+
+## G5: the mesh encryption key, a: commo's keys, the Keychain, rekey (2026-12-09, branch `app/mesh-crypto-keys`, part of issue #310)
+
+The G3.3 mesh always sent in the clear. A 5.5 device with a mesh key set
+drops plain traffic, so it never saw macTAK. 5.5 at the pin
+(`CommsMapComponent.java`):
+
+- The `networkMeshKey` preference's listener saves a value of length 64
+  and saves any other length as `""`. It saves to the auth database
+  (`AtakAuthenticationDatabase.saveCredentials(TYPE_APK_DOWNLOADER,
+  "com.atakmap.app.meshkey", "atakuser", key)`), removes the preference
+  and runs `rekey()`.
+- `rekey()` runs at startup and on every change. A key of length 64 is
+  split into `substring(0, 32)` and `substring(32, 64)`, each half
+  `getBytes(UTF_8)`, then `commo.setCryptoKeys(auth, crypto)`. Without
+  one it calls `setCryptoKeys(null, null)`. A `CommoException` is only
+  logged ("error during setkey with key").
+- commo's `setCryptoKeys` covers all non-streaming traffic, UDP and the
+  direct TCP alike, and it is symmetric: once keys are set, plain
+  inbound traffic is dropped. commo's Java binding refuses one null key,
+  a key that isn't exactly 32 bytes, and native failure, which is two
+  equal keys ("Failed to set keys - keys must be unique!").
+
+What this PR adds:
+
+- **Shim**: `mactak_commo_set_crypto_keys`, with the Java binding's
+  checks and messages. **`CommoClient`**: `setCryptoKeys(_:)`, plus a
+  `meshKeys:` parameter on `init`. The keys are set before anything can
+  start the mesh, so the first SA isn't sent in the clear.
+- **`MeshKey`**: the rule in Java's terms. Length is counted in UTF-16
+  units, and each half is converted to UTF-8 the way `String.getBytes`
+  does it. That includes `?` for a surrogate pair cut at character 32.
+  A non-ASCII key therefore splits into halves longer than 32 bytes, and
+  commo refuses them, as it would on 5.5.
+- **Keychain**: `IdentityStore.meshKey()` / `saveMeshKey(_:)`, a generic
+  password with 5.5's service and account names. 5.5 saves `""` for no
+  key. Here `""` deletes the item instead, because a file keychain kept
+  the old data when an update had empty data (the first run of
+  `testTheKeyIsKeptInTheKeychainAndReplaced` read the old key back after
+  saving `""`). No item reads as no key.
+- **`ServerConnections`**: `start()` creates its client with the saved
+  key. `setMeshKey(_:)` is the preference listener: it saves
+  `MeshKey.saved(value)` and rekeys the running client. Failures are
+  NSLog'd and the keys stay as they were, as in 5.5. `hasMeshKey` is for
+  PR b's settings.
+
+PR b adds 5.5's Generate/Load/Forget Key in the Mesh settings, the key
+from imported `.pref` files (the full `PreferenceControl` port, with
+`ImportPrefResolver`'s scrub) and from data packages. It also removes
+the caveat from `docs/atak-feature-coverage.md`.
+
+### Tests
+
+`MeshTests` (on lo0, as the G3.3 legs) adds five legs:
+
+- two clients with one key see each other's SA and a direct TCP send;
+- a keyed client and a plain one hear nothing of each other, either way;
+- two clients with different keys hear nothing of each other;
+- a key set on a running mesh takes over, and `nil` puts the mesh back
+  in the clear;
+- keys commo refuses (equal halves, 31 or 33 bytes) throw and change
+  nothing.
+
+`MeshKeyTests` covers:
+
+- the split rule: 64 characters, other lengths, a generated key, and
+  Java's UTF-16 length and UTF-8 bytes;
+- the Keychain round trip, in a throwaway keychain;
+- `ServerConnections`: a bad length forgets the key, and the saved key
+  encrypts the app's mesh from `start()` and follows `setMeshKey`.
+
+A/B: A is `setCryptoKeys` stubbed out to return at once (no keys
+reach commo), B is this PR.
+
+| Leg | A | B |
+|---|---|---|
+| keyed and plain hear nothing | `the keyed client gets plain SA happened` | pass |
+| different keys hear nothing | `A gets SA under another key happened` | pass |
+| refused keys change nothing | `keys of 32 and 32 bytes were accepted` (and 31/32, 32/33) | pass |
+| rekeying a running mesh | `A gets B's SA before B has the key happened` | pass |
+| the app's mesh from `start()`, rekeyed | `the peer, still on the old key, gets the app's marker happened` | pass |
+| one key sees each other | pass (all in the clear) | pass |
+
+The full `make test-app` run at B: `Executed 504 tests, with 1 test
+skipped and 0 failures`.
+
+The plain client logs `parser error : Start tag expected` from libxml for
+each encrypted datagram it can't read. This is benign: it is commo
+handing ciphertext to the CoT parser, as on 5.5.

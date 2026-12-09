@@ -109,8 +109,12 @@ public actor CommoClient {
     private var reportTasks: [Task<Void, Never>] = []
 
     /// A commo instance identified as uid and callsign. Log lines below
-    /// logLevel are dropped before they reach `events`.
-    public init(uid: String, callsign: String, logLevel: CommoLogLevel = .warning) throws {
+    /// logLevel are dropped before they reach `events`. `meshKeys` encrypt
+    /// the mesh from the start, as 5.5's rekey() at startup does (G5,
+    /// #310); keys commo refuses are logged and leave the mesh in the
+    /// clear, as 5.5 logs "error during setkey with key".
+    public init(uid: String, callsign: String, logLevel: CommoLogLevel = .warning,
+                meshKeys: MeshKey.Keys? = nil) throws {
         try CommoClient.initLibraries()
         let (events, eventsOut) = AsyncStream<CommoEvent>.makeStream()
         let (ups, upsOut) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -128,6 +132,13 @@ public actor CommoClient {
         self.interfaceUps = ups
         self.handle = created
         self.selfReport = SelfEvent(uid: uid, callsign: callsign)
+        if let meshKeys {
+            do {
+                try CommoClient.setCryptoKeys(meshKeys, on: created)
+            } catch {
+                sink.yield(.log(level: .error, message: "error during setkey with key: \(error)"))
+            }
+        }
     }
 
     deinit {

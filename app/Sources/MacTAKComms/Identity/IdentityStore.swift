@@ -222,7 +222,7 @@ public final class IdentityStore: @unchecked Sendable {
     }
 
     /// A query scoped to this store's keychain.
-    private func searchQuery(_ itemClass: CFString) -> [String: Any] {
+    func searchQuery(_ itemClass: CFString) -> [String: Any] {
         var query: [String: Any] = [kSecClass as String: itemClass]
         if let keychain { query[kSecMatchSearchList as String] = [keychain] }
         return query
