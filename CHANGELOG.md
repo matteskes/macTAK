@@ -10,6 +10,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The mesh encryption key, part a (G5, #310). The mesh is encrypted with
+  ATAK 5.5's `networkMeshKey`, through commo's `setCryptoKeys`. Keys are
+  set when the app starts and again whenever the key changes. 5.5's rule
+  is kept: a key of 64 characters is split into two 32-character halves
+  as UTF-8, and any other length means no key. The key is kept in the
+  Keychain under 5.5's service and account names. Settings, `.pref` and
+  data-package import of the key come in part b. `MeshTests` checks that
+  peers with the same key see each other, and that a plain peer or one
+  with a different key hears nothing.
 - The G4 plan in `docs/roadmap.md`: import parity with ATAK 5.5, as
   milestones G4.0–G4.8 and an exit run. It replaces the first G4 plan
   (#284, #285), whose Swift↔C++ JNI bridge, Swift copy of the feature

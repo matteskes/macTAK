@@ -43,8 +43,8 @@ enum TwoClients {
         let seen = Recorder()
         private let drain: Task<Void, Never>
 
-        init(uid: String) throws {
-            commo = try CommoClient(uid: uid, callsign: uid.uppercased())
+        init(uid: String, meshKeys: MeshKey.Keys? = nil) throws {
+            commo = try CommoClient(uid: uid, callsign: uid.uppercased(), meshKeys: meshKeys)
             let (events, seen) = (commo.events, seen)
             drain = Task { for await e in events { await seen.add(e) } }
         }

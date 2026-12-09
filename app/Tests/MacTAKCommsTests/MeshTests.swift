@@ -34,10 +34,10 @@ final class MeshTests: XCTestCase {
         clients = []
     }
 
-    private func meshClient(_ name: String, slot: Int, saPort: Int = saPort,
-                            mesh: Bool = true) async throws -> TwoClients.Client {
+    private func meshClient(_ name: String, slot: Int, saPort: Int = saPort, mesh: Bool = true,
+                            key: String? = nil) async throws -> TwoClients.Client {
         let tag = UUID().uuidString.prefix(8).lowercased()
-        let client = try TwoClients.Client(uid: "g3-mesh-\(tag)-\(name)")
+        let client = try TwoClients.Client(uid: "g3-mesh-\(tag)-\(name)", meshKeys: MeshKey.keys(from: key))
         clients.append(client)
         if mesh {
             try await client.commo.startMesh(Self.config(slot: slot, saPort: saPort), interfaces: ["lo0"])
@@ -153,6 +153,98 @@ final class MeshTests: XCTestCase {
         }
         try await second.seen.never("the second client's TCP up on A's port", within: 2) {
             $0 == .interfaceUp(endpoint: "tcp:4242")
+        }
+    }
+
+    // MARK: - mesh encryption (G5, #310)
+
+    /// Two keys as 5.5's Generate Key makes them (MeshKeyTests.generated).
+    static let key = MeshKeyTests.generated(), otherKey = MeshKeyTests.generated()
+
+    func testPeersWithOneKeySeeEachOther() async throws {
+        let a = try await meshClient("a", slot: 1, key: Self.key)
+        let b = try await meshClient("b", slot: 2, key: Self.key)
+        try await a.seen.wait("A gets B's encrypted SA", timeout: 15) {
+            Self.isCot($0, uid: b.commo.uid, on: "*:\(Self.saPort):udp")
+        }
+        try await b.seen.wait("B gets A's encrypted SA", timeout: 15) {
+            Self.isCot($0, uid: a.commo.uid, on: "*:\(Self.saPort):udp")
+        }
+
+        let marker = "\(b.commo.uid)-direct"
+        try await b.commo.send(TwoClients.marker(uid: marker), to: [a.commo.uid])
+        try await a.seen.wait("A gets B's encrypted marker over direct TCP", timeout: 15) {
+            Self.isCot($0, uid: marker, on: "*:4242:tcp")
+        }
+    }
+
+    /// commo's setting is symmetric: a keyed client drops plain traffic,
+    /// and a plain client can't read encrypted traffic.
+    func testAKeyedAndAPlainPeerHearNothingOfEachOther() async throws {
+        let keyed = try await meshClient("keyed", slot: 1, key: Self.key)
+        let plain = try await meshClient("plain", slot: 2)
+        try await keyed.seen.wait("the keyed mesh is up", timeout: 15, TwoClients.isInterfaceUp)
+        try await plain.seen.wait("the plain mesh is up", timeout: 15, TwoClients.isInterfaceUp)
+        try await keyed.seen.never("the keyed client gets plain SA", within: 4) {
+            TwoClients.isCot($0, uid: plain.commo.uid)
+        }
+        try await plain.seen.never("the plain client gets encrypted SA", within: 1) {
+            TwoClients.isCot($0, uid: keyed.commo.uid)
+        }
+    }
+
+    func testPeersWithDifferentKeysHearNothingOfEachOther() async throws {
+        let a = try await meshClient("a", slot: 1, key: Self.key)
+        let b = try await meshClient("b", slot: 2, key: Self.otherKey)
+        try await a.seen.wait("A's mesh is up", timeout: 15, TwoClients.isInterfaceUp)
+        try await b.seen.wait("B's mesh is up", timeout: 15, TwoClients.isInterfaceUp)
+        try await a.seen.never("A gets SA under another key", within: 4) { TwoClients.isCot($0, uid: b.commo.uid) }
+        try await b.seen.never("B gets SA under another key", within: 1) { TwoClients.isCot($0, uid: a.commo.uid) }
+    }
+
+    /// A key set on a running mesh takes effect at once, and forgetting it
+    /// (nil) puts the mesh back in the clear.
+    func testRekeyingARunningMesh() async throws {
+        let a = try await meshClient("a", slot: 1, key: Self.key)
+        let b = try await meshClient("b", slot: 2)
+        try await a.seen.wait("A's mesh is up", timeout: 15, TwoClients.isInterfaceUp)
+        try await a.seen.never("A gets B's SA before B has the key", within: 3) {
+            TwoClients.isCot($0, uid: b.commo.uid)
+        }
+
+        try await b.commo.setCryptoKeys(MeshKey.keys(from: Self.key))
+        try await a.seen.wait("A gets B's SA once B has the key", timeout: 15) {
+            Self.isCot($0, uid: b.commo.uid, on: "*:\(Self.saPort):udp")
+        }
+
+        try await a.commo.setCryptoKeys(nil)
+        try await b.commo.setCryptoKeys(nil)
+        let marker = "\(b.commo.uid)-clear"
+        try await b.commo.broadcast(TwoClients.marker(uid: marker))
+        try await a.seen.wait("A gets B's marker in the clear again", timeout: 15) {
+            Self.isCot($0, uid: marker, on: nil)
+        }
+    }
+
+    /// As commo's Java binding: keys of the wrong length, or two equal
+    /// keys, are refused and leave the keys as they were.
+    func testKeysCommoRefusesChangeNothing() async throws {
+        let a = try await meshClient("a", slot: 1, key: Self.key)
+        let b = try await meshClient("b", slot: 2, key: Self.key)
+        try await a.seen.wait("A sees B", timeout: 15) { $0 == .contactAdded(uid: b.commo.uid) }
+        let same = Data(repeating: 0x41, count: 32)
+        for keys in [MeshKey.Keys(auth: same, crypto: same),
+                     MeshKey.Keys(auth: Data(count: 31), crypto: Data(repeating: 1, count: 32)),
+                     MeshKey.Keys(auth: Data(repeating: 1, count: 32), crypto: Data(count: 33))] {
+            do {
+                try await b.commo.setCryptoKeys(keys)
+                XCTFail("keys of \(keys.auth.count) and \(keys.crypto.count) bytes were accepted")
+            } catch {}
+        }
+        let marker = "\(b.commo.uid)-after"
+        try await b.commo.broadcast(TwoClients.marker(uid: marker))
+        try await a.seen.wait("A still gets B's marker under the key", timeout: 15) {
+            Self.isCot($0, uid: marker, on: nil)
         }
     }
 

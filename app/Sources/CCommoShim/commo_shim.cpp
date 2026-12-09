@@ -604,6 +604,35 @@ extern "C" int mactak_commo_remove_mesh(mactak_commo *shim, const char *endpoint
     return -1;
 }
 
+extern "C" int mactak_commo_set_crypto_keys(mactak_commo *shim,
+                                            const uint8_t *auth_key, size_t auth_len,
+                                            const uint8_t *crypto_key, size_t crypto_len,
+                                            char *err, size_t errlen) {
+    if (!shim) {
+        setError(err, errlen, "no commo");
+        return -1;
+    }
+    // commo reads KEY_BYTE_LEN bytes from each pointer without a length, so
+    // the Java binding's checks (Commo.setCryptoKeys) come first.
+    if ((auth_key == nullptr) != (crypto_key == nullptr)) {
+        setError(err, errlen, "Cannot specify null for just one key");
+        return -1;
+    }
+    if (auth_key && (auth_len != MACTAK_COMMO_MESH_KEY_BYTES || crypto_len != MACTAK_COMMO_MESH_KEY_BYTES)) {
+        setError(err, errlen, "Keys must be exactly 32 bytes long");
+        return -1;
+    }
+    try {
+        CommoResult rc = shim->commo->setCryptoKeys(auth_key, crypto_key);
+        if (rc == COMMO_SUCCESS)
+            return 0;
+        setError(err, errlen, std::string("Failed to set keys - keys must be unique! (") + resultName(rc) + ")");
+    } catch (...) {
+        setError(err, errlen, "setCryptoKeys threw");
+    }
+    return -1;
+}
+
 extern "C" int mactak_commo_enroll_init(mactak_commo *shim, const char *host, int port, int verify_host,
                                         const char *user, const char *password, int use_token,
                                         const uint8_t *ca, size_t ca_len, const char *ca_password,

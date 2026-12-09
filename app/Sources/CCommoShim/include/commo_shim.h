@@ -167,6 +167,21 @@ int mactak_commo_add_tcp_inbound(mactak_commo *commo, int port,
 int mactak_commo_remove_mesh(mactak_commo *commo, const char *endpoint,
                              char *err, size_t errlen);
 
+/// The length of each mesh key: commo's MeshNetCrypto::KEY_BYTE_LEN.
+#define MACTAK_COMMO_MESH_KEY_BYTES 32
+
+/// Encrypt the mesh (commo's setCryptoKeys, G5, #310): every non-streaming
+/// interface, multicast, unicast UDP and direct TCP, sends with these keys,
+/// and once they are set, inbound mesh traffic that isn't encrypted with
+/// them is dropped. NULL for both turns encryption off (the default). As
+/// commo's Java binding checks: both keys or neither, each exactly
+/// MACTAK_COMMO_MESH_KEY_BYTES long, and not equal. commo copies them.
+/// 0 on success.
+int mactak_commo_set_crypto_keys(mactak_commo *commo,
+                                 const uint8_t *auth_key, size_t auth_len,
+                                 const uint8_t *crypto_key, size_t crypto_len,
+                                 char *err, size_t errlen);
+
 /// Set up a certificate enrollment with a TAK server (commo's
 /// enrollmentInit): keygen, then GET /Marti/api/tls/config and POST
 /// /Marti/api/tls/signClient/v2 on host:port, with basic auth (or a bearer
