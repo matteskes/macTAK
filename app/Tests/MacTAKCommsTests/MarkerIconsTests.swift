@@ -26,6 +26,17 @@ final class MarkerIconsTests: XCTestCase {
         XCTAssertEqual(MarkerIcons.teamColor(nil), 0xFFFF_FFFF)
     }
 
+    /// A team 5.5 doesn't list goes to Color.parseColor: any Android name,
+    /// in any case, or a # code.
+    func testOtherTeamsAreReadAsAndroidColours() {
+        XCTAssertEqual(MarkerIcons.teamColor("DarkGrey"), 0xFF44_4444)
+        XCTAssertEqual(MarkerIcons.teamColor("lightgrey"), 0xFFCC_CCCC)
+        XCTAssertEqual(MarkerIcons.teamColor("Navy"), 0xFF00_0080)
+        XCTAssertEqual(MarkerIcons.teamColor("#FF123456"), 0xFF12_3456)
+        XCTAssertEqual(MarkerIcons.teamColor("#abcdef"), 0xFFAB_CDEF)
+        XCTAssertEqual(MarkerIcons.teamColor("#12345"), 0xFFFF_FFFF)
+    }
+
     func testRoleIconsAndTheirHowVariants() {
         XCTAssertEqual(MarkerIcons.roleIcon(role: "Team Member", customRole: nil, how: "m-g"),
                        "asset://icons/roles/team.png")
