@@ -1,13 +1,15 @@
 // magnetic.h — magnetic declination from the World Magnetic Model, as the
 // engine's GeomagneticField computes it for ATAK 5.5 (G3.8a).
 //
-// The model is NOAA's GeomagnetismLibrary, vendored unchanged from the
-// engine (formats/wmm, port/Platform.h), read from 5.5's coefficient file
+// The model is NOAA's GeomagnetismLibrary, vendored from the engine
+// (formats/wmm, port/Platform.h) with one change, dev/g3/wmm-patches
+// (#352): the coefficient readers refuse a malformed file instead of
+// writing past their arrays. It reads 5.5's coefficient file
 // (takkernel/engine/src/main/res/raw/wmm_cof, WMMHR-2025). The shim around
 // it ports util/GeomagneticField.cpp: the date as year, 0-based month and
 // day; the model adjusted to that date once and kept; the declination in
 // degrees, east positive. make test-rab-golden checks both the vendored
-// files and the results against the engine.
+// files (the engine's, patched) and the results against the engine.
 
 #ifndef MACTAK_MAGNETIC_H
 #define MACTAK_MAGNETIC_H

@@ -39,7 +39,11 @@ extern "C" {
 #define NOOFCOEFFICIENTS (7)
 
 #define _DEGREE_NOT_FOUND (-2)
-#define CALCULATE_NUMTERMS(N)    (N * ( N + 1 ) / 2 + N)
+#define CALCULATE_NUMTERMS(N)    ((N) * ( (N) + 1 ) / 2 + (N))
+/* macTAK: the highest degree a model file may declare (issue #352).
+ * WMMHR-2025, the bundled wmm_cof, is degree 133; the readers refuse
+ * a file past this, so CALCULATE_NUMTERMS stays far inside int. */
+#define MAG_MAX_DEGREE (200)
 
 /*These error values come from the ISCWSA error model:
  *http://www.copsegrove.com/Pages/MWDGeomagneticModels.aspx

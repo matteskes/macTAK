@@ -591,7 +591,7 @@ int MAG_robustReadMagModels(char *filename, MAGtype_MagneticModel **(*magneticmo
 #endif
 {
     char line[MAXLINELENGTH];
-    int n, nMax = 0, num_terms, a;
+    int n = 0, nMax = 0, num_terms, a;   /* macTAK (#352): n read before sscanf sets it */
     FILE *MODELFILE;
 #ifdef __ANDROID__
     // NDK does not allow pointer to array of unknown bound; array size is
@@ -604,9 +604,26 @@ int MAG_robustReadMagModels(char *filename, MAGtype_MagneticModel **(*magneticmo
     if(MODELFILE == nullptr) {
         return 0;
     }
-    fgets(line, MAXLINELENGTH, MODELFILE);
+    /* macTAK (#352): an empty file, an SHDF file that reads no model, a
+     * degree outside 1..MAG_MAX_DEGREE, a failed allocation or a failed
+     * coefficient read all return 0, with nothing left allocated. */
+    if(nullptr == fgets(line, MAXLINELENGTH, MODELFILE)) {
+        fclose(MODELFILE);
+        return 0;
+    }
     if(line[0] == '%')
-        MAG_readMagneticModel_SHDF(filename, magneticmodels, array_size);
+    {
+        int read = MAG_readMagneticModel_SHDF(filename, magneticmodels, array_size);
+        fclose(MODELFILE);
+        if(read >= 1 && read <= array_size)
+            return 1;
+        for(int k = 0; k < array_size; k++) {
+            if((*magneticmodels)[k] != nullptr)
+                MAG_FreeMagneticModelMemory((*magneticmodels)[k]);
+            (*magneticmodels)[k] = nullptr;
+        }
+        return 0;
+    }
     else if(array_size == 1)
     {
 
@@ -615,17 +632,37 @@ int MAG_robustReadMagModels(char *filename, MAGtype_MagneticModel **(*magneticmo
             if(nullptr == fgets(line, MAXLINELENGTH, MODELFILE))
                 break;
             a = sscanf(line, "%d", &n);
+            if(a == 1 && n < 99999 && n > MAG_MAX_DEGREE) {
+                fclose(MODELFILE);
+                return 0;
+            }
             if(n > nMax && (n < 99999 && a == 1 && n > 0))
                 nMax = n;
-        } while(n < 99999 && a == 1);
+        } while(a == 1 && n < 99999);
+        if(nMax < 1) {
+            fclose(MODELFILE);
+            return 0;
+        }
         num_terms = CALCULATE_NUMTERMS(nMax);
         (*magneticmodels)[0] = MAG_AllocateModelMemory(num_terms);
+        if((*magneticmodels)[0] == nullptr) {
+            fclose(MODELFILE);
+            return 0;
+        }
         (*magneticmodels)[0]->nMax = nMax;
         (*magneticmodels)[0]->nMaxSecVar = nMax;
-        MAG_readMagneticModel(filename, (*magneticmodels)[0]);
+        if(!MAG_readMagneticModel(filename, (*magneticmodels)[0])) {
+            MAG_FreeMagneticModelMemory((*magneticmodels)[0]);
+            (*magneticmodels)[0] = nullptr;
+            fclose(MODELFILE);
+            return 0;
+        }
         (*magneticmodels)[0]->CoefficientFileEndDate = (*magneticmodels)[0]->epoch + 5;
 
-    } else return 0;
+    } else {
+        fclose(MODELFILE);
+        return 0;
+    }
     fclose(MODELFILE);
     return 1;
 } /*MAG_robustReadMagModels*/
@@ -1784,7 +1821,8 @@ MAGtype_SphericalHarmonicVariables* MAG_AllocateSphVarMemory(int nMax)
 void MAG_AssignHeaderValues(MAGtype_MagneticModel *model, char values[][MAXLINELENGTH])
 {
     /*    MAGtype_Date releasedate; */
-    strcpy(model->ModelName, values[MODELNAME]);
+    /* macTAK (#352): ModelName is 32 bytes; the value can be a whole line. */
+    snprintf(model->ModelName, sizeof model->ModelName, "%s", values[MODELNAME]);
     /*      releasedate.Year = 0;
             releasedate.Day = 0;
             releasedate.Month = 0;
@@ -2201,12 +2239,24 @@ int MAG_readMagneticModel(char *filename, MAGtype_MagneticModel * MagneticModel)
     MagneticModel->Main_Field_Coeff_G[0] = 0.0;
     MagneticModel->Secular_Var_Coeff_H[0] = 0.0;
     MagneticModel->Secular_Var_Coeff_G[0] = 0.0;
-    fgets(c_str, 80, MAG_COF_File);
-    sscanf(c_str, "%lf%s", &epoch, MagneticModel->ModelName);
+    /* macTAK (#352): the header line must give an epoch, and the name is
+     * read into ModelName's 32 bytes at most. */
+    if(fgets(c_str, 80, MAG_COF_File) == nullptr
+            || sscanf(c_str, "%lf%31s", &epoch, MagneticModel->ModelName) < 1)
+    {
+        fclose(MAG_COF_File);
+        return FALSE;
+    }
     MagneticModel->epoch = epoch;
     while(EOF_Flag == 0)
     {
-        fgets(c_str, 80, MAG_COF_File);
+        /* macTAK (#352): a file without its 9999 line ended the loop never:
+         * fgets left the last line in c_str and it was read again forever. */
+        if(fgets(c_str, 80, MAG_COF_File) == nullptr)
+        {
+            fclose(MAG_COF_File);
+            return FALSE;
+        }
         /* CHECK FOR LAST LINE IN FILE */
         for(i = 0; i < 4 && (c_str[i] != '\0'); i++)
         {
@@ -2220,7 +2270,14 @@ int MAG_readMagneticModel(char *filename, MAGtype_MagneticModel * MagneticModel)
             break;
         }
         /* END OF FILE NOT ENCOUNTERED, GET VALUES */
-        sscanf(c_str, "%d%d%lf%lf%lf%lf", &n, &m, &gnm, &hnm, &dgnm, &dhnm);
+        /* macTAK (#352): six fields, and 0 <= m <= n <= nMax, or the file
+         * is refused; n and m were used as an index unchecked. */
+        if(sscanf(c_str, "%d%d%lf%lf%lf%lf", &n, &m, &gnm, &hnm, &dgnm, &dhnm) != 6
+                || n < 0 || m < 0 || n > MagneticModel->nMax)
+        {
+            fclose(MAG_COF_File);
+            return FALSE;
+        }
         if(m <= n)
         {
             index = (n * (n + 1) / 2 + m);
@@ -2351,7 +2408,8 @@ int MAG_readMagneticModel_SHDF(char *filename, MAGtype_MagneticModel **(*magneti
         "SpatBasFunc: "
     };
 
-    char paramvalues[NOOFPARAMS][MAXLINELENGTH];
+    /* macTAK (#352): zeroed, so a key the file leaves out reads as "". */
+    char paramvalues[NOOFPARAMS][MAXLINELENGTH] = {};
     char *line = (char *) malloc(MAXLINELENGTH);
     char *ptrreset;
     char paramvalue[MAXLINELENGTH];
@@ -2363,6 +2421,18 @@ int MAG_readMagneticModel_SHDF(char *filename, MAGtype_MagneticModel **(*magneti
     int numterms;
     int tempint;
     int allocationflag = 0;
+    /* macTAK (#352): the degree each model's arrays were sized for. The
+     * header's IntStaticDeg (nMax) and IntSecVarDeg may not pass it, and no
+     * coefficient may land past it. */
+    int allocdeg = 0;
+    int ok = 1;
+    auto finish_model = [&](MAGtype_MagneticModel *model) {
+        if(model == nullptr)
+            return false;
+        MAG_AssignHeaderValues(model, paramvalues);
+        return model->nMax >= 1 && model->nMax <= allocdeg
+            && model->nMaxSecVar >= 0 && model->nMaxSecVar <= model->nMax;
+    };
     char coefftype; /* Internal or External (I/E) */
 
     /* For reading coefficients */
@@ -2380,11 +2450,14 @@ int MAG_readMagneticModel_SHDF(char *filename, MAGtype_MagneticModel **(*magneti
     }
 #endif
 
+    if(line == nullptr)
+        return -1;
     ptrreset = line;
     stream = fopen(filename, READONLYMODE);
     if(stream == nullptr)
     {
         perror("File open error");
+        free(ptrreset);
         return header_index;
     }
 
@@ -2399,18 +2472,22 @@ int MAG_readMagneticModel_SHDF(char *filename, MAGtype_MagneticModel **(*magneti
             line++;
             if(newrecord)
             {
-                if(header_index > -1)
+                if(header_index > -1 && !finish_model((*magneticmodels)[header_index]))
                 {
-                    MAG_AssignHeaderValues((*magneticmodels)[header_index], paramvalues);
+                    ok = 0;
+                    break;
                 }
                 header_index++;
                 if(header_index >= array_size)
                 {
                     fprintf(stderr, "Header limit exceeded - too many models in model file. (%d)\n", header_index);
+                    fclose(stream);
+                    free(ptrreset);
                     return array_size + 1;
                 }
                 newrecord = 0;
                 allocationflag = 0;
+                allocdeg = 0;
             }
             for(i = 0; i < NOOFPARAMS; i++)
             {
@@ -2425,11 +2502,22 @@ int MAG_readMagneticModel_SHDF(char *filename, MAGtype_MagneticModel **(*magneti
                     if(!strcmp(paramkeys[i], paramkeys[INTSTATICDEG]) || !strcmp(paramkeys[i], paramkeys[EXTSTATICDEG]))
                     {
                         tempint = atoi(paramvalues[i]);
+                        if(tempint > MAG_MAX_DEGREE)
+                        {
+                            ok = 0;
+                            break;
+                        }
                         if(tempint > 0 && allocationflag == 0)
                         {
                             numterms = CALCULATE_NUMTERMS(tempint);
                             (*magneticmodels)[header_index] = MAG_AllocateModelMemory(numterms);
                             /* model = (*magneticmodels)[header_index]; */
+                            if((*magneticmodels)[header_index] == nullptr)
+                            {
+                                ok = 0;
+                                break;
+                            }
+                            allocdeg = tempint;
                             allocationflag = 1;
                         }
                     }
@@ -2437,24 +2525,35 @@ int MAG_readMagneticModel_SHDF(char *filename, MAGtype_MagneticModel **(*magneti
                 }
             }
             line--;
+            if(!ok)
+                break;
         } else if(*line == '#')
         {
             /* process comments */
 
         } else if(sscanf(line, "%c,%d,%d", &coefftype, &n, &m) == 3)
         {
+            /* macTAK (#352): every field present, and 0 <= m <= n <= the
+             * allocated degree, or the file is refused. */
             if(m == 0)
             {
-                sscanf(line, "%c,%d,%d,%lf,,%lf,", &coefftype, &n, &m, &gnm, &dgnm);
+                ok = sscanf(line, "%c,%d,%d,%lf,,%lf,", &coefftype, &n, &m, &gnm, &dgnm) == 5;
                 hnm = 0;
                 dhnm = 0;
             } else
-                sscanf(line, "%c,%d,%d,%lf,%lf,%lf,%lf", &coefftype, &n, &m, &gnm, &hnm, &dgnm, &dhnm);
+                ok = sscanf(line, "%c,%d,%d,%lf,%lf,%lf,%lf", &coefftype, &n, &m, &gnm, &hnm, &dgnm, &dhnm) == 7;
             newrecord = 1;
             if(!allocationflag)
             {
                 fprintf(stderr, "Degree not found in model. Memory cannot be allocated.\n");
+                fclose(stream);
+                free(ptrreset);
                 return _DEGREE_NOT_FOUND;
+            }
+            if(!ok || n < 0 || m < 0 || n > allocdeg)
+            {
+                ok = 0;
+                break;
             }
             if(m <= n)
             {
@@ -2466,15 +2565,22 @@ int MAG_readMagneticModel_SHDF(char *filename, MAGtype_MagneticModel **(*magneti
             }
         }
     }
-    if(header_index > -1)
-        MAG_AssignHeaderValues((*magneticmodels)[header_index], paramvalues);
+    if(ok && header_index > -1 && (*magneticmodels)[header_index] != nullptr)
+        ok = finish_model((*magneticmodels)[header_index]);
     fclose(stream);
+    free(ptrreset);
+    /* macTAK (#352): every slot must hold a model before the cutoff is
+     * copied across them; a file with fewer models than array_size, or
+     * none, left a null here. */
+    for(i = 0; ok && i < array_size; i++)
+        ok = (*magneticmodels)[i] != nullptr;
+    if(!ok)
+        return 0;
 
     cutoff = (*magneticmodels)[array_size - 1]->CoefficientFileEndDate;
 
     for(i = 0; i < array_size; i++) (*magneticmodels)[i]->CoefficientFileEndDate = cutoff;
 
-    free(ptrreset);
     line = nullptr;
     ptrreset = nullptr;
     return header_index + 1;
