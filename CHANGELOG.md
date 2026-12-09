@@ -510,6 +510,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- The magnetic model's coefficient readers refuse a malformed file
+  (#352). The NOAA library vendored from the engine wrote past its arrays
+  on an out-of-range degree or order, copied a long model name over the
+  pointers after it, and looped forever on a file without its end line.
+  Only the bundled `wmm_cof` is read, so nothing reached this; the change
+  is `dev/g3/wmm-patches/parser-bounds.patch`, `make test-rab-golden`
+  checks the vendored files are the engine's with it applied, and
+  `MagneticModelFileTests` covers each case.
 - GitHub Actions must be pinned to a full commit SHA. The repo's Actions
   settings now require it, and fork PRs from every outside contributor
   wait for approval before their workflows run (2026-12-09).

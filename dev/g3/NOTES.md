@@ -2672,7 +2672,8 @@ path. Each can follow on **b**'s groundwork.
   - `RangeBearing`: 5.5's R&B label (`updateLabel`) and details table
     (`RangeAndBearingTableHandler`).
 - **Magnetic north**: `CMagnetic` vendors the engine's NOAA library
-  (`formats/wmm`, `port/Platform.h`) unchanged and ports
+  (`formats/wmm`, `port/Platform.h`), unchanged until #352 added
+  `dev/g3/wmm-patches`, and ports
   `util/GeomagneticField.cpp` around it. 5.5's `wmm_cof` (WMMHR-2025) is
   `app/Resources/wmm_cof`, and `bundle.sh` stages it. Both come from
   takkernel, under its GPL-3.0, as the engine natives do
@@ -4288,3 +4289,75 @@ Then a docs PR that closes G3.
 | A/B: a failed run's tidy-up | the 3 Keychain items it made are removed; no copy left running |
 | `make lint` | passes |
 | The owner watches a run (2026-11-26) | PASS: `make g3-exit` launched for the owner, who watched it; both copies reported in 3 s (2.4 s and 2.5 s), each window showed the other's dot (79 and 78 pixels, 10×10), the cleanup removed all 3 Keychain items |
+
+## The WMM coefficient readers check the file (2026-12-09, branch `app/wmm-parser-bounds`, issue #352)
+
+`CMagnetic` reads the bundled `wmm_cof` with NOAA's
+`MAG_robustReadMagModels`, vendored from the engine. The readers trusted
+the file:
+
+- **Plain format** (`MAG_readMagneticModel`): `n` and `m` became an index
+  unchecked, so a negative order wrote before the arrays. The degree scan
+  that sizes them stopped at the first line that wasn't a number, so a
+  later, higher degree wrote past them. The model name went through `%s`
+  into `ModelName[32]`, over the coefficient pointers after it. Without
+  its `9999` line the loop never ended: `fgets`'s result wasn't checked,
+  so the last line was read again forever. An empty file did the same.
+- **SHDF** (`MAG_readMagneticModel_SHDF`, for a file starting with `%`):
+  `IntStaticDeg` sized the arrays with no cap and no check of the
+  allocation; coefficients were written at any degree; `ModelName` was
+  `strcpy`d; short coefficient lines kept the last line's values; a file
+  with fewer models than asked dereferenced a null; failures leaked the
+  line buffer and the open file; and the entry point ignored the result.
+
+The fix is `dev/g3/wmm-patches/parser-bounds.patch`, on the vendored
+`GeomagnetismLibrary.cpp` and `GeomagnetismHeader.h`. Every failure makes
+`MAG_robustReadMagModels` return 0 with nothing left allocated, so
+`mactak_wmm_open` returns null and `MagneticModel(contentsOf:)` throws:
+
+- a degree is 1 to `MAG_MAX_DEGREE` (200; WMMHR-2025 is 133), and
+  `CALCULATE_NUMTERMS` has its argument in brackets;
+- each coefficient line has all its fields, and `0 ≤ m ≤ n ≤` the degree
+  the arrays were sized for (`m > n` is still skipped, as before);
+- SHDF's `IntStaticDeg` (`nMax`) can't pass the degree that sized the
+  arrays, nor `IntSecVarDeg` pass `nMax`;
+- names are cut to 31 characters (`%31s`, `snprintf`);
+- `fgets` at end of file and failed allocations stop the read.
+
+A valid file reads as before: `RangeBearingTests` (5.5's declinations
+from the engine) passes unchanged, and so does the engine leg.
+`MAG_readMagneticModel_Large` (two-file, high-degree models) isn't patched:
+nothing in macTAK calls it.
+
+`make test-rab-golden` used to require the vendored files to be
+byte-identical to the engine's. It now applies `dev/g3/wmm-patches/*.patch`
+to a copy of the engine's two files and compares that. A patch that no
+longer applies, or any other change to the vendored files, still fails:
+
+```text
+[rab-golden] FATAL: app/Sources/CMagnetic/formats/wmm/GeomagnetismLibrary.cpp differs from the engine's src/takkernel/engine/src/main/cpp/formats/wmm/GeomagnetismLibrary.cpp (with dev/g3/wmm-patches)
+[rab-golden] FATAL: dev/g3/wmm-patches/parser-bounds.patch no longer applies to the engine's WMM library
+```
+
+### Tests
+
+`app/Tests/MacTAKCotTests/MagneticModelFileTests.swift` (`make test-app`)
+writes small coefficient files and opens them: a degree-one plain file
+and SHDF file read, a long name in either is cut, and nine malformed files
+are refused. A/B, each test alone under AddressSanitizer
+(`swift test --sanitize=address`), with a 60 s timeout:
+
+| Test | A: vendored parser | B: patched |
+|---|---|---|
+| degree-one plain file, SHDF file reads | pass | pass |
+| long plain model name | `AddressSanitizer: SEGV GeomagnetismLibrary.cpp:2227 in MAG_readMagneticModel` | pass |
+| long SHDF model name | `heap-buffer-overflow GeomagnetismLibrary.cpp:1787 in MAG_AssignHeaderValues` | pass |
+| empty file | hangs (timeout) | pass |
+| no `9999` line | hangs (timeout) | pass |
+| a line that isn't six numbers, then degree 50 | `heap-buffer-overflow GeomagnetismLibrary.cpp:2227 in MAG_readMagneticModel` | pass |
+| order −2 | `heap-buffer-overflow GeomagnetismLibrary.cpp:2227 in MAG_readMagneticModel` | pass |
+| SHDF degree 50 in a degree-1 model | `heap-buffer-overflow GeomagnetismLibrary.cpp:2462 in MAG_readMagneticModel_SHDF` | pass |
+| degree 201; SHDF `IntStaticDeg` 100000; `IntSecVarDeg` past `IntStaticDeg`; a short SHDF line | read (`did not throw`) | pass |
+
+B, all of `MagneticModelFileTests` and `RangeBearingTests` under
+AddressSanitizer: 19 tests, 0 failures, no reports.
