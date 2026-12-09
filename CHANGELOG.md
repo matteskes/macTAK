@@ -593,6 +593,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   before they start, so a Homebrew release of either fails the comms
   build until the pin moves, as `openssl@3`'s already did. A stale
   `VERSION` built silently before.
+- The supply-chain workflow's OSV scan runs the released osv-scanner
+  action, v2.7.1. Its pin said `# v2.7.0` but named a later commit on
+  the action's `main` branch, never released (found by a GitHub Actions
+  audit, 2026-12-09). The audit's other checks were clean: no
+  `pull_request_target` or comment triggers, every workflow reads the
+  token only, and every other action is pinned to its tag's commit.
+- `.c-review-results/`, the output of the c-review C/C++ security audit
+  (issues #351, #352), is ignored by git.
 
 ## [0.4.0] - 2026-11-26 — G3: the core client, and G2's gate closed
 
