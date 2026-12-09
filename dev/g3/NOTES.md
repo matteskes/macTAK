@@ -4450,3 +4450,125 @@ skipped and 0 failures`.
 The plain client logs `parser error : Start tag expected` from libxml for
 each encrypted datagram it can't read. This is benign: it is commo
 handing ciphertext to the CoT parser, as on 5.5.
+
+## G5: the mesh encryption key, b: the settings and 5.5's preference import (2026-12-09, branch `app/mesh-key-settings`, closes issue #310)
+
+Part a gave the mesh its key; nothing yet set one. 5.5 sets
+`networkMeshKey` three ways, all through `PreferenceControl`, which this
+PR ports (the owner chose the full port over a mesh-key-only one). 5.5 at
+the pin:
+
+- **`NetworkConnectionPreferenceFragment`**: "Configure AES-256 Mesh
+  Encryption" opens "Mesh Encyryption" (5.5's typo) with Generate Key,
+  Load Key and Forget Key. Generate takes 256 `SecureRandom` bytes,
+  Base64 `URL_SAFE|NO_WRAP`, characters 12–76, and writes a one-entry
+  `.pref` named by the user (trimmed, and refused when
+  `sanitizeWithSpaces` changes it) into `atak/config/prefs`, then asks to
+  load it. Load is `PreferenceControl.loadSettings(file)` directly, with
+  no copy and no scrub, and checks that `networkMeshKey` was among the
+  keys loaded. Forget sets the key to `""`.
+- **`PreferenceControl.loadSettings(InputStream, type)`**: `cot_inputs`,
+  `cot_outputs` and `cot_streams` are connections, by `count` and index;
+  every other block is preferences. `com.atakmap.app_preferences`,
+  `civ_` and `fvey_` are the default group. Keys and String values are
+  decoded. String, Boolean, Integer, Float, Long and Set classes are
+  stored; any other class is skipped. `exclusiveConnection` is
+  write-once. Entries are applied as they are read, so a bad number
+  throws with the earlier ones already stored. `PREFERENCES_LOADED` is
+  broadcast.
+- **`ImportPrefResolver`**: a `.pref` whose first 8192 characters hold
+  `<preferences` and `<preference key` or `<entry key` is copied to
+  `atak/config/prefs`. `pref_import_pref_action` (Allow by default) says
+  what happens next. Allow loads it. Prompt (or an `enterprise.pref`
+  under any action but Allow) loads its connections at once and asks
+  "Would you like to apply the configuration from …?" before the rest.
+  Deny logs. `finalizeImport` then removes every entry whose key
+  contains `clientPassword`, `caPassword`, `certificateLocation`,
+  `caLocation` or `networkMeshKey` from the copy's
+  `com.atakmap.app_preferences` and `cot_streams` blocks.
+
+What this PR adds:
+
+- **`PreferenceFile`** keeps each entry's class, untrimmed text and
+  `<element>`s (`Item`), beside the entries map `DataPackage` reads.
+- **`PreferenceControl`** (MacTAKComms/Preferences) is the loader above.
+- **`ImportPrefResolver`** is listed in `kernelSorters` after the MVT
+  `.mbtiles` resolver and before SHP, as in 5.5, when the app gives
+  `ImportResolvers` a `PreferenceControl`.
+- **`MeshKeyFile`** handles Generate's key and file, and Load's check.
+- **`ServerConnections`**: `addStream` adds a `.pref`'s stream as a
+  server, or updates the server at that address. Package imports and
+  enrollment now load the package's `.pref` files' other preferences
+  (`.other`); their servers still come in through `importServers`.
+- **The app**: the dialogs in the mesh settings sheet
+  (`MeshEncryptionView.swift`), Preference Management › Import
+  Preferences Action in Settings, and the prompt as an `NSAlert`.
+  `PREFERENCES_LOADED` makes `SelfDetails` re-read its keys, so a
+  `.pref`'s callsign or team shows at once.
+
+Not as 5.5, on purpose:
+
+- Every preference is kept as a string in the settings store (a set as
+  an array of strings); another group's keys are kept as `<group>/<key>`.
+- `networkMeshKey` goes to the Keychain through `keyHandlers`, never the
+  settings. `clientPassword` and `caPassword` are not stored, as macTAK
+  keeps no password in UserDefaults.
+- macTAK has no CoT inputs or outputs besides its mesh, so `cot_inputs`
+  and `cot_outputs` connections are logged and dropped.
+- A stream's certificates are read by file name from `atak/cert`, and
+  only when a password comes with them. `ImportCertResolver` isn't ported
+  yet, so that is where 5.5 would have put them.
+- The scrub refuses a file with a DOCTYPE or entity declaration and never
+  loads an external entity. 5.5's parser has no such guard.
+- The Mesh Encyryption alert has a Cancel button, as a macOS alert needs
+  a way out. 5.5's dialog is dismissed by tapping outside it.
+
+Still to come: 5.5's JSON preferences (`ImportJSONPrefResolver`,
+`TAKServerSerializer`, which also carry `networkMeshKey`), with the JSON
+import port.
+
+### Tests
+
+`PreferenceControlTests`:
+
+- the file's items;
+- each class stored, decoded and skipped;
+- other groups, and `civ_` as the default;
+- the mesh key to its handler, with passwords unstored;
+- the write-once key kept;
+- a bad value stopping the load after the entries before it;
+- connections by count and index, with the file's default certificates;
+- load types;
+- `PREFERENCES_LOADED`;
+- Java's number and Boolean rules;
+- the resolver's match (8192-character window), Allow, Deny, Prompt
+  answered Yes and No, `enterprise.pref` under Deny, the scrub and its
+  DOCTYPE refusal, and the resolver's place in `kernelSorters`;
+- the key file: generated and loaded, bad names refused, a file with no
+  key.
+
+`PreferenceServerTests`:
+
+- a stream adds a server, or updates the one at its address;
+- its certificates come from `atak/cert` by name, and need a password;
+- a data package's `.pref` puts its key in the Keychain and stores its
+  other preferences.
+
+A/B: A is this PR with three lines switched off: the scrub
+(`finalizeImport` returns at once), the key handler (the mesh key goes to
+the settings), and package preference loading. B is this PR.
+
+| Test | A | B |
+|---|---|---|
+| Allow loads and scrubs | fails (key not handled, secrets left in the copy) | pass |
+| Deny still scrubs | fails (`caPassword` left in the copy) | pass |
+| Prompt, Yes | fails (no key handled) | pass |
+| mesh key to its handler | fails | pass |
+| a generated key file loads its key | fails | pass |
+| a package's key reaches the Keychain | fails (`hasMeshKey` false) | pass |
+
+The other 18 pass at A: they cover the loader and resolver paths those
+three lines don't touch.
+
+The full `make test-app` run at B: `Executed 528 tests, with 1 test
+skipped and 0 failures`.

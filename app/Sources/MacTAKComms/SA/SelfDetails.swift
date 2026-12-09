@@ -108,6 +108,13 @@ public final class SelfDetails: ObservableObject {
         changed()
     }
 
+    /// PREFERENCES_LOADED (G5, #310): a loaded .pref may have set any of
+    /// them, so all are read again, then saved and told as a change.
+    public func reloadPreferences() {
+        reload()
+        changed()
+    }
+
     /// The self-SA's identity from these details.
     public func apply(to event: inout SelfEvent) {
         event.callsign = callsign

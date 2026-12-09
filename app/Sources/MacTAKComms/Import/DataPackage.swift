@@ -65,6 +65,9 @@ public struct DataPackage: Sendable {
     public let servers: [Server]
     /// app_preferences' locationCallsign, when the package sets one.
     public let callsign: String?
+    /// The package's .pref files as they are, by entry name, for
+    /// PreferenceControl (G5, #310).
+    public let preferenceFiles: [(name: String, data: Data)]
 
     static let maxPackageBytes = 128 << 20
     static let maxPreferenceBytes = 16 << 20
@@ -87,9 +90,10 @@ public struct DataPackage: Sendable {
         let files = zip.entries.filter { !$0.isDirectory }
         for entry in files { try Self.checkEntryName(entry.name) }
 
-        let prefs = try files.filter { $0.name.lowercased().hasSuffix(".pref") }.map { entry in
-            try PreferenceFile(data: Self.read(zip, entry, limit: Self.maxPreferenceBytes), name: entry.name)
+        let preferenceFiles = try files.filter { $0.name.lowercased().hasSuffix(".pref") }.map { entry in
+            (name: entry.name, data: try Self.read(zip, entry, limit: Self.maxPreferenceBytes))
         }
+        let prefs = try preferenceFiles.map { try PreferenceFile(data: $0.data, name: $0.name) }
         guard !prefs.isEmpty || !requireServer else { throw ImportError("\(name) has no .pref file") }
 
         let certificates = try CertificateFiles(zip: zip, files: files)
@@ -124,6 +128,7 @@ public struct DataPackage: Sendable {
             throw ImportError("\(name) configures no server (no cot_streams connection)")
         }
         self.servers = servers
+        self.preferenceFiles = preferenceFiles
         callsign = defaults?.entries["locationCallsign"].flatMap { $0.isEmpty ? nil : $0 }
     }
 

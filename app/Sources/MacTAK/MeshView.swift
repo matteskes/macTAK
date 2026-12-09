@@ -116,6 +116,10 @@ private struct MeshSettingsSheet: View {
                 TextField("Multicast TTL", value: $config.ttl, format: .number)
                 Toggle("Hear this Mac's own multicast (to run two copies on one Mac)", isOn: $config.loopback)
             }
+            // 5.5's mesh encryption key (G5, #310)
+            Section("Encryption") {
+                MeshEncryptionRow()
+            }
             HStack {
                 Button("ATAK Defaults") { config = .atak }
                 Spacer()

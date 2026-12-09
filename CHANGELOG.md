@@ -10,6 +10,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The mesh encryption key, part b (G5, #310), with ATAK 5.5's preference
+  import:
+  - **Mesh settings**: 5.5's "Configure AES-256 Mesh Encryption" dialog
+    with its strings. Generate Key writes a key file to
+    `atak/config/prefs` and offers to load it, Load Key loads a `.pref`,
+    and Forget Key clears the key.
+  - **`PreferenceControl`**: 5.5's `loadSettings`, in full. It reads every
+    preference block and class, decodes keys and values, keeps
+    `exclusiveConnection` write-once, and adds `cot_streams` connections
+    as servers. A `networkMeshKey` goes to the Keychain; passwords are
+    not stored.
+  - **`ImportPrefResolver`**: a `.pref` imported through the Import
+    Manager is copied to `atak/config/prefs` and loaded as the new
+    Preference Management › Import Preferences Action says
+    (Allow/Prompt/Deny, as 5.5). Its passwords, certificate locations
+    and mesh key are scrubbed from the copy afterwards.
+  - **Data packages**: a server package's `.pref` files now load their
+    other preferences too, the mesh key among them.
+
+  `PreferenceControlTests` covers the loader, the resolver, the scrub and
+  the key file. `PreferenceServerTests` covers a stream becoming a server
+  and a package's key reaching the Keychain.
 - The mesh encryption key, part a (G5, #310). The mesh is encrypted with
   ATAK 5.5's `networkMeshKey`, through commo's `setCryptoKeys`. Keys are
   set when the app starts and again whenever the key changes. 5.5's rule

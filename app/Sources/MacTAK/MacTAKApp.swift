@@ -57,6 +57,7 @@ struct MacTAKApp: App {
                 .environmentObject(delegate.overlayManager)
                 .environmentObject(delegate.featureInspector)
                 .environmentObject(delegate.featureEditor)
+                .environmentObject(delegate.meshEncryption)
                 .modifier(ImportCancelledAlert(manager: delegate.importManager))
                 .modifier(NetworkResourcesUIModifier(presenter: delegate.networkUI))
                 .modifier(OptionalDataPackagesDialogs(ui: delegate.dataPackagesUI))
@@ -92,7 +93,11 @@ struct MacTAKApp: App {
                     .tabItem { Label("Address Lookup", systemImage: "mappin.and.ellipse") }
                 ChatSettings()
                     .tabItem { Label("Chat Preferences", systemImage: "bubble.left.and.bubble.right") }
+                // 5.5's Preference Management (G5, #310)
+                PreferenceManagementSettings()
+                    .tabItem { Label("Preference Management", systemImage: "doc.badge.gearshape") }
             }
+            .defaultAppStorage(delegate.settings)
             .environmentObject(delegate.units)
             .environmentObject(delegate.geocoders)
             .environmentObject(delegate.connections)
@@ -152,6 +157,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The data package watcher on tools/datapackage (G4.5b); nil without
     /// an ATAK directory or a file store.
     private(set) var missionPackages: MissionPackageFileIO?
+    /// 5.5's PreferenceControl over atak/config/prefs (G5, #310); nil
+    /// without an ATAK directory.
+    private(set) var preferences: PreferenceControl?
+    /// The mesh encryption key's dialogs (G5, #310).
+    let meshEncryption = MeshEncryptionUI()
     /// The Data Packages list and its dialogs (G4.5c2); nil without the
     /// watcher.
     private(set) var dataPackages: DataPackages?
@@ -195,6 +205,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let atakDir = try FileOverlays.appDirectory(suite: suite)
             let overlays = FileOverlays(atakDir: atakDir, importers: importers)
             let resolvers = ImportResolvers(atakDir: atakDir, importers: importers)
+            // PreferenceControl and ImportPrefResolver (G5, #310)
+            let preferences = PreferenceControl(settings: settings, atakDir: atakDir)
+            self.preferences = preferences
+            resolvers.preferenceControl = preferences
+            nonisolated(unsafe) let actionSettings = settings
+            resolvers.preferenceImportAction = { actionSettings.string(forKey: ImportPrefResolver.actionKey) }
+            resolvers.preferencePrompt = { name, answer in
+                Task { @MainActor in answer(Self.askToApplyConfiguration(name)) }
+            }
             // GeopackageMapComponent (G4.2b): its importer, and its resolver
             // with the run-time ones
             let geoPackages = GeoPackageImporter(atakDir: atakDir, importers: importers)
@@ -318,6 +337,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        // what a loaded .pref does past the settings (G5, #310)
+        if let preferences {
+            preferencesLoaded = Self.wirePreferences(preferences, connections: connections, details: details,
+                                                     networkUI: networkUI)
+        }
+        meshEncryption.connections = connections
+        meshEncryption.preferences = preferences
+        meshEncryption.toast = { [networkUI] text in networkUI.toast(text) }
         // IMPORT_COT (G4.5a): an imported .cot file's event, as if received
         importResolvers?.importCot = { [weak connections] xml in
             Task { @MainActor in connections?.importCot(xml) }
@@ -496,6 +523,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The settings, and the suite's name when --settings-suite names one.
+    /// PreferenceControl's hooks: the mesh key to the Keychain, a stream
+    /// to the servers (certificates from atak/cert), its toasts, and
+    /// PREFERENCES_LOADED re-reading the self details.
+    private static func wirePreferences(_ preferences: PreferenceControl, connections: ServerConnections,
+                                        details: SelfDetails, networkUI: NetworkResourcesPresenter) -> NSObjectProtocol {
+        connections.preferences = preferences
+        preferences.keyHandlers["networkMeshKey"] = { [weak connections] value in
+            Self.onMain {
+                do { try connections?.setMeshKey(value) } catch {
+                    NSLog("macTAK: the mesh key wasn't saved: \(error)")
+                }
+            }
+        }
+        let certificates = preferences.directory.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("cert", isDirectory: true)
+        preferences.addConnection = { [weak connections] connection in
+            guard connection.group == "cot_streams" else {
+                NSLog("macTAK: no CoT \(connection.group) besides the mesh; \(connection.connectString ?? "null") dropped")
+                return
+            }
+            Self.onMain { connections?.addStream(connection, certificates: certificates) }
+        }
+        preferences.toast = { [networkUI] text in Task { @MainActor in networkUI.toast(text) } }
+        return NotificationCenter.default.addObserver(
+            forName: PreferenceControl.preferencesLoaded, object: preferences, queue: .main
+        ) { [weak details] _ in
+            MainActor.assumeIsolated { details?.reloadPreferences() }
+        }
+    }
+
+    private var preferencesLoaded: NSObjectProtocol?
+
+    /// ImportPrefResolver's promptBeforeLoad question: not cancelable.
+    private static func askToApplyConfiguration(_ name: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Preferences"
+        alert.informativeText = "Would you like to apply the configuration from \(name)?"
+        alert.addButton(withTitle: "Yes")
+        alert.addButton(withTitle: "No")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     private static func settings() -> (UserDefaults, String?) {
         let arguments = CommandLine.arguments
         guard let flag = arguments.firstIndex(of: "--settings-suite"), flag + 1 < arguments.count,
