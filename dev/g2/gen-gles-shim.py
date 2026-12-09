@@ -127,6 +127,63 @@ NEEDED["glGetShaderPrecisionFormat"] = {2: "2"}
 NEEDED["glGetShaderSource"] = {4: "a1"}
 NEEDED["glGetSynciv"] = {5: "a2"}
 NEEDED["glGetInternalformativ"] = {4: "a3"}
+for _f in ("glGetUniformfv", "glGetUniformiv", "glGetUniformuiv"):
+    NEEDED[_f] = {2: "uniformNeededCount((GLuint)a0, a1)"}
+NEEDED["glGetActiveUniformBlockiv"] = {3: "uniformBlockNeededCount((GLuint)a0, (GLuint)a1, (GLenum)a2)"}
+
+# Buffer overloads (issue 351) take the same counts as the array overloads:
+# NEEDED's keys and a-names count Java parameters as the (array, offset)
+# overload has them, every pointer an (array, offset) pair, and the Buffer
+# overload is mapped onto that numbering (canonical_indices). A typed Buffer
+# not in the table needs 1 element, as an array does. A plain java.nio.Buffer
+# carries bytes, not elements: NEEDED_BYTES gives the bytes the call reads or
+# writes through it, and a Buffer missing there goes unchecked (an empty
+# Buffer is valid for, say, glBufferData with size 0).
+NEEDED_BYTES = {
+    "glBufferData": {2: "a1"},
+    "glBufferSubData": {3: "a2"},
+    "glCompressedTexImage2D": {7: "a6"},
+    "glCompressedTexSubImage2D": {8: "a7"},
+    "glCompressedTexImage3D": {8: "a7"},
+    "glCompressedTexSubImage3D": {10: "a9"},
+    "glProgramBinary": {2: "a4"},
+    "glShaderBinary": {4: "a6"},
+    "glGetProgramBinary": {6: "a1"},
+    "glReadPixels": {6: "pixelBytes(1, a2, a3, 0, (GLenum)a4, (GLenum)a5)"},
+    "glTexImage2D": {8: "pixelBytes(0, a3, a4, 0, (GLenum)a6, (GLenum)a7)"},
+    "glTexSubImage2D": {8: "pixelBytes(0, a4, a5, 0, (GLenum)a6, (GLenum)a7)"},
+    "glTexImage3D": {9: "pixelBytes(0, a3, a4, a5, (GLenum)a7, (GLenum)a8)"},
+    "glTexSubImage3D": {10: "pixelBytes(0, a5, a6, a7, (GLenum)a8, (GLenum)a9)"},
+    "glDrawElements": {3: "indexBytes(a1, (GLenum)a2)"},
+    "glDrawElementsInstanced": {3: "indexBytes(a1, (GLenum)a2)"},
+    "glDrawRangeElements": {5: "indexBytes(a3, (GLenum)a4)"},
+}
+NEEDED_BYTES_USED = set()
+
+def canonical_indices(jparams):
+    """Each Java parameter's index in the (array, offset) numbering NEEDED uses."""
+    canon, c, i = [], 0, 0
+    while i < len(jparams):
+        if jparams[i] in ARR_ELEM and i + 1 < len(jparams) and jparams[i + 1] == "int":
+            canon += [c, c + 1]; c += 2; i += 2; continue
+        canon.append(c)
+        c += 2 if jparams[i] in BUFFER_ELEM else 1
+        i += 1
+    return canon
+
+def buffer_needed_bytes(name, jtype, canon_index, canon):
+    """C expression for the bytes a Buffer parameter must have remaining."""
+    to_java = {c: j for j, c in enumerate(canon)}
+    def java_names(expr):
+        return re.sub(r"\ba(\d+)\b", lambda m: "a%d" % to_java[int(m.group(1))], expr)
+    elem = BUFFER_ELEM[jtype]
+    if elem == 0:
+        expr = NEEDED_BYTES.get(name, {}).get(canon_index)
+        if expr is None:
+            return "0"
+        NEEDED_BYTES_USED.add((name, canon_index))
+        return "(jlong)(%s)" % java_names(expr)
+    return "(jlong)(%s) * %d" % (java_names(NEEDED.get(name, {}).get(canon_index, "1")), elem)
 
 def mangle(desc):
     # JNI overload mangling of the parameter descriptor
@@ -171,25 +228,33 @@ HANDWRITTEN = {
     ("glDeleteProgram", "(I)V"): """
     forgetProgram((GLuint)a0);   /* GL reuses program ids; drop cached uniform/attrib types */
     glDeleteProgram((GLuint)a0);""",
-    ("glGetActiveUniform", "(II[II[II)Ljava/lang/String;"): """
-    GLint len = 0; glGetProgramiv((GLuint)a0, GL_ACTIVE_UNIFORM_MAX_LENGTH, &len);
-    char *buf = (char *)calloc((size_t)len + 1, 1);
-    jint *size = (*env)->GetIntArrayElements(env, a2, NULL);
-    jint *type = (*env)->GetIntArrayElements(env, a4, NULL);
-    glGetActiveUniform((GLuint)a0, (GLuint)a1, len, NULL, (GLint *)(size + a3), (GLenum *)(type + a5), buf);
-    (*env)->ReleaseIntArrayElements(env, a2, size, 0);
-    (*env)->ReleaseIntArrayElements(env, a4, type, 0);
-    jstring s = (*env)->NewStringUTF(env, buf); free(buf); return s;""",
-    ("glGetActiveAttrib", "(II[II[II)Ljava/lang/String;"): """
-    GLint len = 0; glGetProgramiv((GLuint)a0, GL_ACTIVE_ATTRIBUTE_MAX_LENGTH, &len);
-    char *buf = (char *)calloc((size_t)len + 1, 1);
-    jint *size = (*env)->GetIntArrayElements(env, a2, NULL);
-    jint *type = (*env)->GetIntArrayElements(env, a4, NULL);
-    glGetActiveAttrib((GLuint)a0, (GLuint)a1, len, NULL, (GLint *)(size + a3), (GLenum *)(type + a5), buf);
-    (*env)->ReleaseIntArrayElements(env, a2, size, 0);
-    (*env)->ReleaseIntArrayElements(env, a4, type, 0);
-    jstring s = (*env)->NewStringUTF(env, buf); free(buf); return s;""",
 }
+
+def _active_variable_query(fn, max_length_pname):
+    """glGetActiveUniform/glGetActiveAttrib's String overload, with Android's
+    checks: a null size or type array and an offset past either array throw
+    IllegalArgumentException (issue 351); nothing is called on a failure."""
+    return """
+    if (!a2 || !a4) { throwIllegalArgument(env, a2 ? "type == null" : "size == null"); return NULL; }
+    if (arrayOutOfBounds(env, a2, a3, 1) || arrayOutOfBounds(env, a4, a5, 1)) return NULL;
+    GLint len = 0; glGetProgramiv((GLuint)a0, %(pname)s, &len);
+    char *buf = (char *)calloc((size_t)(len > 0 ? len : 0) + 1, 1);
+    if (!buf) { (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/OutOfMemoryError"), "%(fn)s"); return NULL; }
+    jint *size = (*env)->GetIntArrayElements(env, a2, NULL);
+    jint *type = size ? (*env)->GetIntArrayElements(env, a4, NULL) : NULL;
+    jstring s = NULL;
+    if (type) {
+        %(fn)s((GLuint)a0, (GLuint)a1, len, NULL, (GLint *)(size + a3), (GLenum *)(type + a5), buf);
+        s = (*env)->NewStringUTF(env, buf);
+    }
+    if (type) (*env)->ReleaseIntArrayElements(env, a4, type, 0);
+    if (size) (*env)->ReleaseIntArrayElements(env, a2, size, 0);
+    free(buf); return s;""" % {"fn": fn, "pname": max_length_pname}
+
+HANDWRITTEN[("glGetActiveUniform", "(II[II[II)Ljava/lang/String;")] = \
+    _active_variable_query("glGetActiveUniform", "GL_ACTIVE_UNIFORM_MAX_LENGTH")
+HANDWRITTEN[("glGetActiveAttrib", "(II[II[II)Ljava/lang/String;")] = \
+    _active_variable_query("glGetActiveAttrib", "GL_ACTIVE_ATTRIBUTE_MAX_LENGTH")
 
 def gen_method(cls, ret, name, jparams, desc):
     """Return (java_decl, c_func or None). None c_func => Java stub throwing."""
@@ -209,26 +274,30 @@ def gen_method(cls, ret, name, jparams, desc):
 
     # collapse Java params into C args
     bail = "return;" if ret == "void" else "return 0;"
+    canon = canonical_indices(jparams)
+    # a pin after an earlier one failed would call JNI with an exception pending
+    pending = "!(*env)->ExceptionCheck(env)"
     cargs, checks, pre, post, i = [], [], [], [], 0
     while i < len(jparams):
         t = jparams[i]
         if t in ARR_ELEM and i + 1 < len(jparams) and jparams[i + 1] == "int":
             fn, jt = ARR_ELEM[t]
-            needed = NEEDED.get(name, {}).get(i, "1")
+            needed = NEEDED.get(name, {}).get(canon[i], "1")
             checks.append("    if (arrayOutOfBounds(env, a%d, a%d, %s)) %s" % (i, i + 1, needed, bail))
-            pre.append("    %s *p%d = a%d ? (*env)->Get%sArrayElements(env, a%d, NULL) : NULL;" % (jt, i, i, fn, i))
-            post.append("    if (a%d) (*env)->Release%sArrayElements(env, a%d, p%d, 0);" % (i, fn, i, i))
+            pre.append("    %s *p%d = a%d && %s ? (*env)->Get%sArrayElements(env, a%d, NULL) : NULL;" % (jt, i, i, pending, fn, i))
+            post.append("    if (p%d) (*env)->Release%sArrayElements(env, a%d, p%d, 0);" % (i, fn, i, i))
             cargs.append("(p%d ? p%d + a%d : NULL)" % (i, i, i + 1)); i += 2; continue
         if t in BUFFER_ELEM and name in RETAINED_POINTER_FUNCS:
-            pre.append("    void *p%d = bufferDirect(env, a%d, %d);\n    if ((*env)->ExceptionCheck(env)) return;" % (i, i, BUFFER_ELEM[t]))
+            pre.append("    void *p%d = bufferDirect(env, a%d);" % (i, i))
             cargs.append("p%d" % i); i += 1; continue
         if t in BUFFER_ELEM:
-            pre.append("    BufRef b%d; void *p%d = bufferAcquire(env, a%d, %d, &b%d);" % (i, i, i, BUFFER_ELEM[t], i))
+            needed = buffer_needed_bytes(name, t, canon[i], canon)
+            pre.append("    BufRef b%d; void *p%d = bufferAcquire(env, a%d, %s, &b%d);" % (i, i, i, needed, i))
             post.append("    bufferRelease(env, &b%d);" % i)
             cargs.append("p%d" % i); i += 1; continue
         if t == "java.lang.String":
-            pre.append("    const char *p%d = a%d ? (*env)->GetStringUTFChars(env, a%d, NULL) : NULL;" % (i, i, i))
-            post.append("    if (a%d) (*env)->ReleaseStringUTFChars(env, a%d, p%d);" % (i, i, i))
+            pre.append("    const char *p%d = a%d && %s ? (*env)->GetStringUTFChars(env, a%d, NULL) : NULL;" % (i, i, pending, i))
+            post.append("    if (p%d) (*env)->ReleaseStringUTFChars(env, a%d, p%d);" % (i, i, i))
             cargs.append("p%d" % i); i += 1; continue
         if t in ("int", "float", "boolean", "long", "byte"):
             cargs.append(("a%d", i)); i += 1; continue
@@ -242,6 +311,10 @@ def gen_method(cls, ret, name, jparams, desc):
     for a, ct in zip(cargs, cparams):
         if isinstance(a, tuple):
             idx = a[1]
+            if "*" in ct and jparams[idx] != "int":
+                # Android's `byte name` overloads (glGetTransformFeedbackVarying):
+                # a byte is no offset, and Android throws for them too
+                return "    public static %s { throw new UnsupportedOperationException(\"macTAK GLES shim: %s %s (deprecated)\"); }" % (java_sig, name, desc), None
             if "*" in ct:
                 final.append("(%s)(intptr_t)a%d" % (ct, idx))
             else:
@@ -266,11 +339,20 @@ def gen_method(cls, ret, name, jparams, desc):
     # (Android drivers accept it; the engine does it for texture units).
     if name == "glUniform1ui":
         call = "(uniformIsUnsigned((GLint)a0) ? glUniform1ui((GLint)a0, (GLuint)a1) : glUniform1i((GLint)a0, (GLint)a1))"
-    if ret == "void":
-        body += "\n    %s;\n" % call + "\n".join(post)
-    else:
-        body += "\n    %s r = (%s)%s;\n" % (C_RET[ret], C_RET[ret], call) + "\n".join(post) + "\n    return r;"
-    return "    public static native %s;" % java_sig, "%s\n{\n%s\n}\n" % (head, body)
+    # A pin or Buffer that failed leaves an exception pending: skip GL (which
+    # would get a NULL or short pointer) and release what was pinned.
+    lines = ["    %s r = 0;" % C_RET[ret]] if ret != "void" else []
+    if body:
+        lines.append(body)
+    if pre:
+        lines.append("    if ((*env)->ExceptionCheck(env)) goto release;")
+    lines.append("    %s;" % call if ret == "void" else "    r = (%s)%s;" % (C_RET[ret], call))
+    if pre:
+        lines.append("release:" if post else "release: ;")
+    lines += post
+    if ret != "void":
+        lines.append("    return r;")
+    return "    public static native %s;" % java_sig, "%s\n{\n%s\n}\n" % (head, "\n".join(lines))
 
 C_HEADER = """/* GENERATED by dev/g2/gen-gles-shim.py — do not edit.
  * android.opengl.GLES20/GLES30 for macOS: JNI forwards to the GL ES entry
@@ -283,66 +365,98 @@ C_HEADER = """/* GENERATED by dev/g2/gen-gles-shim.py — do not edit.
 #include <string.h>
 #include <GLES3/gl3.h>
 
-static jclass    cls_Buffer, cls_ByteBuffer, cls_ShortBuffer, cls_IntBuffer, cls_FloatBuffer, cls_LongBuffer;
-static jmethodID mid_position, mid_isDirect, mid_hasArray, mid_array, mid_arrayOffset;
+static jclass    cls_Buffer, cls_ByteBuffer, cls_ShortBuffer, cls_CharBuffer, cls_IntBuffer, cls_FloatBuffer,
+                 cls_LongBuffer;
+static jmethodID mid_position, mid_remaining, mid_isDirect, mid_hasArray, mid_array, mid_arrayOffset;
 
 static void initBuffer(JNIEnv *env)
 {
     if (cls_Buffer) return;
 #define GC(var, name) var = (*env)->NewGlobalRef(env, (*env)->FindClass(env, name))
     GC(cls_Buffer, "java/nio/Buffer"); GC(cls_ByteBuffer, "java/nio/ByteBuffer");
-    GC(cls_ShortBuffer, "java/nio/ShortBuffer"); GC(cls_IntBuffer, "java/nio/IntBuffer");
-    GC(cls_FloatBuffer, "java/nio/FloatBuffer"); GC(cls_LongBuffer, "java/nio/LongBuffer");
+    GC(cls_ShortBuffer, "java/nio/ShortBuffer"); GC(cls_CharBuffer, "java/nio/CharBuffer");
+    GC(cls_IntBuffer, "java/nio/IntBuffer"); GC(cls_FloatBuffer, "java/nio/FloatBuffer");
+    GC(cls_LongBuffer, "java/nio/LongBuffer");
 #undef GC
     mid_position = (*env)->GetMethodID(env, cls_Buffer, "position", "()I");
+    mid_remaining = (*env)->GetMethodID(env, cls_Buffer, "remaining", "()I");
     mid_isDirect = (*env)->GetMethodID(env, cls_Buffer, "isDirect", "()Z");
     mid_hasArray = (*env)->GetMethodID(env, cls_Buffer, "hasArray", "()Z");
     mid_array = (*env)->GetMethodID(env, cls_Buffer, "array", "()Ljava/lang/Object;");
     mid_arrayOffset = (*env)->GetMethodID(env, cls_Buffer, "arrayOffset", "()I");
 }
 
-static int bufferElemSize(JNIEnv *env, jobject buf)
+static void throwIllegalArgument(JNIEnv *env, const char *msg)
 {
-    if ((*env)->IsInstanceOf(env, buf, cls_ByteBuffer)) return 1;
-    if ((*env)->IsInstanceOf(env, buf, cls_ShortBuffer)) return 2;
-    if ((*env)->IsInstanceOf(env, buf, cls_IntBuffer) || (*env)->IsInstanceOf(env, buf, cls_FloatBuffer)) return 4;
-    return 8;
+    (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"), msg);
+}
+
+/* The element type of a Buffer: its size, and which JNI calls pin its
+ * backing array. java.nio has seven Buffer types; DoubleBuffer is the one
+ * left when the others don't match. */
+typedef enum { BUF_BYTE, BUF_SHORT, BUF_CHAR, BUF_INT, BUF_FLOAT, BUF_LONG, BUF_DOUBLE } BufKind;
+static const size_t bufKindSize[] = { 1, 2, 2, 4, 4, 8, 8 };
+
+static BufKind bufferKind(JNIEnv *env, jobject buf)
+{
+    if ((*env)->IsInstanceOf(env, buf, cls_ByteBuffer)) return BUF_BYTE;
+    if ((*env)->IsInstanceOf(env, buf, cls_ShortBuffer)) return BUF_SHORT;
+    if ((*env)->IsInstanceOf(env, buf, cls_CharBuffer)) return BUF_CHAR;
+    if ((*env)->IsInstanceOf(env, buf, cls_IntBuffer)) return BUF_INT;
+    if ((*env)->IsInstanceOf(env, buf, cls_FloatBuffer)) return BUF_FLOAT;
+    if ((*env)->IsInstanceOf(env, buf, cls_LongBuffer)) return BUF_LONG;
+    return BUF_DOUBLE;
 }
 
 /* A Buffer argument: direct => its address; array-backed => pinned backing
  * array (copied back on release, so out-params work). Android semantics:
  * pointer = base + position * element size. */
-typedef struct { jarray arr; void *elems; int elem; } BufRef;
+typedef struct { jarray arr; void *elems; BufKind kind; } BufRef;
 
-static void *bufferAcquire(JNIEnv *env, jobject buf, int elem, BufRef *ref)
+/* Android's check on a Buffer argument (issue 351): throw
+ * IllegalArgumentException when fewer bytes remain from the position than
+ * the call reads or writes. remaining() counts elements; neededBytes is the
+ * call's count times the element size, so a Buffer of any type compares in
+ * the same unit. */
+static int bufferTooShort(JNIEnv *env, jobject buf, BufKind kind, jlong neededBytes)
 {
-    ref->arr = NULL; ref->elems = NULL; ref->elem = 0;
-    if (!buf) return NULL;
+    jlong remainingBytes = (jlong)(*env)->CallIntMethod(env, buf, mid_remaining) * (jlong)bufKindSize[kind];
+    if (remainingBytes >= neededBytes) return 0;
+    throwIllegalArgument(env, "remaining() < needed");
+    return 1;
+}
+
+/* NULL with an exception pending when the Buffer is too short or has no
+ * memory GL can reach; the wrapper then skips the GL call. */
+static void *bufferAcquire(JNIEnv *env, jobject buf, jlong neededBytes, BufRef *ref)
+{
+    ref->arr = NULL; ref->elems = NULL; ref->kind = BUF_BYTE;
+    if (!buf || (*env)->ExceptionCheck(env)) return NULL;
     initBuffer(env);
-    if (elem == 0) elem = bufferElemSize(env, buf);
-    jint pos = (*env)->CallIntMethod(env, buf, mid_position);
+    BufKind kind = bufferKind(env, buf);
+    if (bufferTooShort(env, buf, kind, neededBytes)) return NULL;
+    size_t pos = (size_t)(*env)->CallIntMethod(env, buf, mid_position);
     if ((*env)->CallBooleanMethod(env, buf, mid_isDirect)) {
         char *base = (char *)(*env)->GetDirectBufferAddress(env, buf);
-        return base ? base + (size_t)pos * (size_t)elem : NULL;
+        return base ? base + pos * bufKindSize[kind] : NULL;
     }
     if (!(*env)->CallBooleanMethod(env, buf, mid_hasArray)) {
-        (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"),
-                         "macTAK GLES shim: Buffer is neither direct nor array-backed");
+        throwIllegalArgument(env, "macTAK GLES shim: Buffer is neither direct nor array-backed");
         return NULL;
     }
-    jint off = (*env)->CallIntMethod(env, buf, mid_arrayOffset);
+    size_t off = (size_t)(*env)->CallIntMethod(env, buf, mid_arrayOffset);
     ref->arr = (jarray)(*env)->CallObjectMethod(env, buf, mid_array);
-    ref->elem = elem;
-    switch (elem) {
-        case 1: ref->elems = (*env)->GetByteArrayElements(env, (jbyteArray)ref->arr, NULL); break;
-        case 2: ref->elems = (*env)->GetShortArrayElements(env, (jshortArray)ref->arr, NULL); break;
-        case 4: ref->elems = (*env)->IsInstanceOf(env, buf, cls_FloatBuffer)
-                    ? (void *)(*env)->GetFloatArrayElements(env, (jfloatArray)ref->arr, NULL)
-                    : (void *)(*env)->GetIntArrayElements(env, (jintArray)ref->arr, NULL); break;
-        default: ref->elems = (*env)->GetLongArrayElements(env, (jlongArray)ref->arr, NULL); ref->elem = 8; break;
+    ref->kind = kind;
+    switch (kind) {
+        case BUF_BYTE: ref->elems = (*env)->GetByteArrayElements(env, (jbyteArray)ref->arr, NULL); break;
+        case BUF_SHORT: ref->elems = (*env)->GetShortArrayElements(env, (jshortArray)ref->arr, NULL); break;
+        case BUF_CHAR: ref->elems = (*env)->GetCharArrayElements(env, (jcharArray)ref->arr, NULL); break;
+        case BUF_INT: ref->elems = (*env)->GetIntArrayElements(env, (jintArray)ref->arr, NULL); break;
+        case BUF_FLOAT: ref->elems = (*env)->GetFloatArrayElements(env, (jfloatArray)ref->arr, NULL); break;
+        case BUF_LONG: ref->elems = (*env)->GetLongArrayElements(env, (jlongArray)ref->arr, NULL); break;
+        case BUF_DOUBLE: ref->elems = (*env)->GetDoubleArrayElements(env, (jdoubleArray)ref->arr, NULL); break;
     }
-    if (ref->elem == 4 && (*env)->IsInstanceOf(env, buf, cls_FloatBuffer)) ref->elem = -4;  /* float marker */
-    return ref->elems ? (char *)ref->elems + (size_t)(off + pos) * (size_t)elem : NULL;
+    return ref->elems ? (char *)ref->elems + (off + pos) * bufKindSize[kind] : NULL;
 }
 
 /* A Buffer whose pointer GL keeps after the call returns (vertex attribute
@@ -350,30 +464,30 @@ static void *bufferAcquire(JNIEnv *env, jobject buf, int elem, BufRef *ref)
  * of a backing array is freed by bufferRelease, which would leave GL a
  * dangling pointer at draw time. Android throws IllegalArgumentException
  * for a non-direct Buffer here; so does this. */
-static void *bufferDirect(JNIEnv *env, jobject buf, int elem)
+static void *bufferDirect(JNIEnv *env, jobject buf)
 {
     if (!buf) return NULL;
     initBuffer(env);
     if (!(*env)->CallBooleanMethod(env, buf, mid_isDirect)) {
-        (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"),
-                         "Must use a native order direct Buffer");
+        throwIllegalArgument(env, "Must use a native order direct Buffer");
         return NULL;
     }
-    if (elem == 0) elem = bufferElemSize(env, buf);
-    jint pos = (*env)->CallIntMethod(env, buf, mid_position);
+    size_t pos = (size_t)(*env)->CallIntMethod(env, buf, mid_position);
     char *base = (char *)(*env)->GetDirectBufferAddress(env, buf);
-    return base ? base + (size_t)pos * (size_t)elem : NULL;
+    return base ? base + pos * bufKindSize[bufferKind(env, buf)] : NULL;
 }
 
 static void bufferRelease(JNIEnv *env, BufRef *ref)
 {
     if (!ref->arr || !ref->elems) return;
-    switch (ref->elem) {
-        case 1: (*env)->ReleaseByteArrayElements(env, (jbyteArray)ref->arr, (jbyte *)ref->elems, 0); break;
-        case 2: (*env)->ReleaseShortArrayElements(env, (jshortArray)ref->arr, (jshort *)ref->elems, 0); break;
-        case 4: (*env)->ReleaseIntArrayElements(env, (jintArray)ref->arr, (jint *)ref->elems, 0); break;
-        case -4: (*env)->ReleaseFloatArrayElements(env, (jfloatArray)ref->arr, (jfloat *)ref->elems, 0); break;
-        default: (*env)->ReleaseLongArrayElements(env, (jlongArray)ref->arr, (jlong *)ref->elems, 0); break;
+    switch (ref->kind) {
+        case BUF_BYTE: (*env)->ReleaseByteArrayElements(env, (jbyteArray)ref->arr, (jbyte *)ref->elems, 0); break;
+        case BUF_SHORT: (*env)->ReleaseShortArrayElements(env, (jshortArray)ref->arr, (jshort *)ref->elems, 0); break;
+        case BUF_CHAR: (*env)->ReleaseCharArrayElements(env, (jcharArray)ref->arr, (jchar *)ref->elems, 0); break;
+        case BUF_INT: (*env)->ReleaseIntArrayElements(env, (jintArray)ref->arr, (jint *)ref->elems, 0); break;
+        case BUF_FLOAT: (*env)->ReleaseFloatArrayElements(env, (jfloatArray)ref->arr, (jfloat *)ref->elems, 0); break;
+        case BUF_LONG: (*env)->ReleaseLongArrayElements(env, (jlongArray)ref->arr, (jlong *)ref->elems, 0); break;
+        case BUF_DOUBLE: (*env)->ReleaseDoubleArrayElements(env, (jdoubleArray)ref->arr, (jdouble *)ref->elems, 0); break;
     }
     (*env)->DeleteLocalRef(env, ref->arr);
     ref->arr = NULL; ref->elems = NULL;
@@ -389,8 +503,133 @@ static int arrayOutOfBounds(JNIEnv *env, jarray arr, jint offset, jlong needed)
     if (offset < 0) msg = "offset < 0";
     else if ((jlong)(*env)->GetArrayLength(env, arr) - offset < needed) msg = "length - offset < needed";
     if (!msg) return 0;
-    (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"), msg);
+    throwIllegalArgument(env, msg);
     return 1;
+}
+
+/* How many values glGetUniform*v writes for `location` of `program`: the
+ * component count of the uniform's type (16 for a mat4, 4 for a uvec4).
+ * Array elements are taken as consecutive locations from the array's
+ * base. 1 when nothing matches: GL then raises an error and writes nothing. */
+static jlong uniformComponents(GLenum type)
+{
+    switch (type) {
+        case GL_FLOAT_VEC2: case GL_INT_VEC2: case GL_UNSIGNED_INT_VEC2: case GL_BOOL_VEC2: return 2;
+        case GL_FLOAT_VEC3: case GL_INT_VEC3: case GL_UNSIGNED_INT_VEC3: case GL_BOOL_VEC3: return 3;
+        case GL_FLOAT_VEC4: case GL_INT_VEC4: case GL_UNSIGNED_INT_VEC4: case GL_BOOL_VEC4: case GL_FLOAT_MAT2: return 4;
+        case GL_FLOAT_MAT2x3: case GL_FLOAT_MAT3x2: return 6;
+        case GL_FLOAT_MAT2x4: case GL_FLOAT_MAT4x2: return 8;
+        case GL_FLOAT_MAT3: return 9;
+        case GL_FLOAT_MAT3x4: case GL_FLOAT_MAT4x3: return 12;
+        case GL_FLOAT_MAT4: return 16;
+        default: return 1;   /* scalars and samplers */
+    }
+}
+
+static jlong uniformNeededCount(GLuint program, GLint location)
+{
+    GLint count = 0;
+    if (location < 0 || !glIsProgram(program)) return 1;
+    glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &count);
+    for (GLint u = 0; u < count; u++) {
+        char name[256]; GLint size = 0; GLenum type = 0;
+        glGetActiveUniform(program, (GLuint)u, sizeof name, NULL, &size, &type, name);
+        char *br = strchr(name, '[');          /* arrays report "name[0]" */
+        if (br) *br = '\\0';
+        GLint base = glGetUniformLocation(program, name);
+        if (base >= 0 && location >= base && location < base + (size > 0 ? size : 1)) return uniformComponents(type);
+    }
+    return 1;
+}
+
+/* glGetActiveUniformBlockiv writes one value, or for
+ * GL_UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES one per active uniform in the block. */
+static jlong uniformBlockNeededCount(GLuint program, GLuint block, GLenum pname)
+{
+    GLint n = 0;
+    if (pname != GL_UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES) return 1;
+    glGetActiveUniformBlockiv(program, block, GL_UNIFORM_BLOCK_ACTIVE_UNIFORMS, &n);
+    return n;
+}
+
+/* The major version of the current context: GL_VERSION reads "OpenGL ES N.M ...". */
+static int glesMajorVersion(void)
+{
+    const char *v = (const char *)glGetString(GL_VERSION);
+    return (v && !strncmp(v, "OpenGL ES ", 10)) ? v[10] - '0' : 0;
+}
+
+static jlong pixelStore(GLenum pname)
+{
+    GLint v = 0;
+    glGetIntegerv(pname, &v);
+    return v;
+}
+
+/* Bytes per pixel of a client-side (format, type); 0 for a pair the shim
+ * doesn't know, which then goes unchecked. */
+static jlong pixelSize(GLenum format, GLenum type)
+{
+    jlong components, size;
+    switch (type) {
+        case GL_UNSIGNED_SHORT_5_6_5: case GL_UNSIGNED_SHORT_4_4_4_4: case GL_UNSIGNED_SHORT_5_5_5_1: return 2;
+        case GL_UNSIGNED_INT_2_10_10_10_REV: case GL_UNSIGNED_INT_10F_11F_11F_REV:
+        case GL_UNSIGNED_INT_5_9_9_9_REV: case GL_UNSIGNED_INT_24_8: return 4;
+        case GL_FLOAT_32_UNSIGNED_INT_24_8_REV: return 8;
+        case GL_UNSIGNED_BYTE: case GL_BYTE: size = 1; break;
+        case GL_UNSIGNED_SHORT: case GL_SHORT: case GL_HALF_FLOAT: size = 2; break;
+        case GL_UNSIGNED_INT: case GL_INT: case GL_FLOAT: size = 4; break;
+        default: return 0;
+    }
+    switch (format) {
+        case GL_RED: case GL_RED_INTEGER: case GL_ALPHA: case GL_LUMINANCE: case GL_DEPTH_COMPONENT: components = 1; break;
+        case GL_RG: case GL_RG_INTEGER: case GL_LUMINANCE_ALPHA: components = 2; break;
+        case GL_RGB: case GL_RGB_INTEGER: components = 3; break;
+        case GL_RGBA: case GL_RGBA_INTEGER: components = 4; break;
+        default: return 0;
+    }
+    return components * size;
+}
+
+/* Bytes a pixel transfer reads (unpack: glTex*Image*) or writes (pack:
+ * glReadPixels) in client memory, by ES 3.0 §3.7.1 and §4.3.2: each row
+ * padded to the alignment, the row length, image height and skips from the
+ * pixel store state, the last row unpadded. depth 0 is a 2D transfer, which
+ * ignores the image parameters. 0 (no check) when a pixel buffer object is
+ * bound, because the pointer is then an offset into it, or when the
+ * (format, type) pair is unknown. */
+static jlong pixelBytes(int pack, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type)
+{
+    jlong bpp = pixelSize(format, type);
+    if (bpp == 0 || width <= 0 || height <= 0 || depth < 0) return 0;
+    int es3 = glesMajorVersion() >= 3;
+    if (es3 && pixelStore(pack ? GL_PIXEL_PACK_BUFFER_BINDING : GL_PIXEL_UNPACK_BUFFER_BINDING) != 0) return 0;
+    jlong align = pixelStore(pack ? GL_PACK_ALIGNMENT : GL_UNPACK_ALIGNMENT);
+    jlong rowLength = es3 ? pixelStore(pack ? GL_PACK_ROW_LENGTH : GL_UNPACK_ROW_LENGTH) : 0;
+    jlong skipPixels = es3 ? pixelStore(pack ? GL_PACK_SKIP_PIXELS : GL_UNPACK_SKIP_PIXELS) : 0;
+    jlong skipRows = es3 ? pixelStore(pack ? GL_PACK_SKIP_ROWS : GL_UNPACK_SKIP_ROWS) : 0;
+    jlong imageHeight = es3 && depth > 0 ? pixelStore(GL_UNPACK_IMAGE_HEIGHT) : 0;
+    jlong skipImages = es3 && depth > 0 ? pixelStore(GL_UNPACK_SKIP_IMAGES) : 0;
+    if (align < 1) align = 1;
+    jlong rowStride = ((rowLength > 0 ? rowLength : width) * bpp + align - 1) / align * align;
+    jlong imageStride = rowStride * (imageHeight > 0 ? imageHeight : height);
+    jlong images = depth > 0 ? depth : 1;
+    return skipImages * imageStride + skipRows * rowStride + skipPixels * bpp
+         + (images - 1) * imageStride + (jlong)(height - 1) * rowStride + (jlong)width * bpp;
+}
+
+/* Bytes glDrawElements* reads from client memory for `count` indices; 0 (no
+ * check) when an element array buffer is bound, because the pointer is then
+ * an offset into it. */
+static jlong indexBytes(GLsizei count, GLenum type)
+{
+    if (count <= 0 || pixelStore(GL_ELEMENT_ARRAY_BUFFER_BINDING) != 0) return 0;
+    switch (type) {
+        case GL_UNSIGNED_BYTE: return count;
+        case GL_UNSIGNED_SHORT: return (jlong)count * 2;
+        case GL_UNSIGNED_INT: return (jlong)count * 4;
+        default: return 0;
+    }
 }
 
 /* How many values a glGet*v query writes, as Android's getNeededCount has
@@ -550,6 +789,10 @@ for name in sorted(c_protos):
     body = "{ }" if ret == "void" else "{ return (%s)0; }" % ret
     stub.append("%s GL_APIENTRY %s(%s) %s" % (ret, name, params, body))
 Path(STUB_OUT).write_text("\n".join(stub) + "\n")
+
+unused = sorted(set((f, k) for f, ks in NEEDED_BYTES.items() for k in ks) - NEEDED_BYTES_USED)
+if unused:
+    sys.exit("gen-gles-shim: NEEDED_BYTES entries on no java.nio.Buffer parameter: %s" % unused)
 
 n_native = sum(p.startswith("JNIEXPORT") for p in c_parts)
 n_stub = sum(t.count("UnsupportedOperationException") for t in java_files.values())

@@ -9,66 +9,98 @@
 #include <string.h>
 #include <GLES3/gl3.h>
 
-static jclass    cls_Buffer, cls_ByteBuffer, cls_ShortBuffer, cls_IntBuffer, cls_FloatBuffer, cls_LongBuffer;
-static jmethodID mid_position, mid_isDirect, mid_hasArray, mid_array, mid_arrayOffset;
+static jclass    cls_Buffer, cls_ByteBuffer, cls_ShortBuffer, cls_CharBuffer, cls_IntBuffer, cls_FloatBuffer,
+                 cls_LongBuffer;
+static jmethodID mid_position, mid_remaining, mid_isDirect, mid_hasArray, mid_array, mid_arrayOffset;
 
 static void initBuffer(JNIEnv *env)
 {
     if (cls_Buffer) return;
 #define GC(var, name) var = (*env)->NewGlobalRef(env, (*env)->FindClass(env, name))
     GC(cls_Buffer, "java/nio/Buffer"); GC(cls_ByteBuffer, "java/nio/ByteBuffer");
-    GC(cls_ShortBuffer, "java/nio/ShortBuffer"); GC(cls_IntBuffer, "java/nio/IntBuffer");
-    GC(cls_FloatBuffer, "java/nio/FloatBuffer"); GC(cls_LongBuffer, "java/nio/LongBuffer");
+    GC(cls_ShortBuffer, "java/nio/ShortBuffer"); GC(cls_CharBuffer, "java/nio/CharBuffer");
+    GC(cls_IntBuffer, "java/nio/IntBuffer"); GC(cls_FloatBuffer, "java/nio/FloatBuffer");
+    GC(cls_LongBuffer, "java/nio/LongBuffer");
 #undef GC
     mid_position = (*env)->GetMethodID(env, cls_Buffer, "position", "()I");
+    mid_remaining = (*env)->GetMethodID(env, cls_Buffer, "remaining", "()I");
     mid_isDirect = (*env)->GetMethodID(env, cls_Buffer, "isDirect", "()Z");
     mid_hasArray = (*env)->GetMethodID(env, cls_Buffer, "hasArray", "()Z");
     mid_array = (*env)->GetMethodID(env, cls_Buffer, "array", "()Ljava/lang/Object;");
     mid_arrayOffset = (*env)->GetMethodID(env, cls_Buffer, "arrayOffset", "()I");
 }
 
-static int bufferElemSize(JNIEnv *env, jobject buf)
+static void throwIllegalArgument(JNIEnv *env, const char *msg)
 {
-    if ((*env)->IsInstanceOf(env, buf, cls_ByteBuffer)) return 1;
-    if ((*env)->IsInstanceOf(env, buf, cls_ShortBuffer)) return 2;
-    if ((*env)->IsInstanceOf(env, buf, cls_IntBuffer) || (*env)->IsInstanceOf(env, buf, cls_FloatBuffer)) return 4;
-    return 8;
+    (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"), msg);
+}
+
+/* The element type of a Buffer: its size, and which JNI calls pin its
+ * backing array. java.nio has seven Buffer types; DoubleBuffer is the one
+ * left when the others don't match. */
+typedef enum { BUF_BYTE, BUF_SHORT, BUF_CHAR, BUF_INT, BUF_FLOAT, BUF_LONG, BUF_DOUBLE } BufKind;
+static const size_t bufKindSize[] = { 1, 2, 2, 4, 4, 8, 8 };
+
+static BufKind bufferKind(JNIEnv *env, jobject buf)
+{
+    if ((*env)->IsInstanceOf(env, buf, cls_ByteBuffer)) return BUF_BYTE;
+    if ((*env)->IsInstanceOf(env, buf, cls_ShortBuffer)) return BUF_SHORT;
+    if ((*env)->IsInstanceOf(env, buf, cls_CharBuffer)) return BUF_CHAR;
+    if ((*env)->IsInstanceOf(env, buf, cls_IntBuffer)) return BUF_INT;
+    if ((*env)->IsInstanceOf(env, buf, cls_FloatBuffer)) return BUF_FLOAT;
+    if ((*env)->IsInstanceOf(env, buf, cls_LongBuffer)) return BUF_LONG;
+    return BUF_DOUBLE;
 }
 
 /* A Buffer argument: direct => its address; array-backed => pinned backing
  * array (copied back on release, so out-params work). Android semantics:
  * pointer = base + position * element size. */
-typedef struct { jarray arr; void *elems; int elem; } BufRef;
+typedef struct { jarray arr; void *elems; BufKind kind; } BufRef;
 
-static void *bufferAcquire(JNIEnv *env, jobject buf, int elem, BufRef *ref)
+/* Android's check on a Buffer argument (issue 351): throw
+ * IllegalArgumentException when fewer bytes remain from the position than
+ * the call reads or writes. remaining() counts elements; neededBytes is the
+ * call's count times the element size, so a Buffer of any type compares in
+ * the same unit. */
+static int bufferTooShort(JNIEnv *env, jobject buf, BufKind kind, jlong neededBytes)
 {
-    ref->arr = NULL; ref->elems = NULL; ref->elem = 0;
-    if (!buf) return NULL;
+    jlong remainingBytes = (jlong)(*env)->CallIntMethod(env, buf, mid_remaining) * (jlong)bufKindSize[kind];
+    if (remainingBytes >= neededBytes) return 0;
+    throwIllegalArgument(env, "remaining() < needed");
+    return 1;
+}
+
+/* NULL with an exception pending when the Buffer is too short or has no
+ * memory GL can reach; the wrapper then skips the GL call. */
+static void *bufferAcquire(JNIEnv *env, jobject buf, jlong neededBytes, BufRef *ref)
+{
+    ref->arr = NULL; ref->elems = NULL; ref->kind = BUF_BYTE;
+    if (!buf || (*env)->ExceptionCheck(env)) return NULL;
     initBuffer(env);
-    if (elem == 0) elem = bufferElemSize(env, buf);
-    jint pos = (*env)->CallIntMethod(env, buf, mid_position);
+    BufKind kind = bufferKind(env, buf);
+    if (bufferTooShort(env, buf, kind, neededBytes)) return NULL;
+    size_t pos = (size_t)(*env)->CallIntMethod(env, buf, mid_position);
     if ((*env)->CallBooleanMethod(env, buf, mid_isDirect)) {
         char *base = (char *)(*env)->GetDirectBufferAddress(env, buf);
-        return base ? base + (size_t)pos * (size_t)elem : NULL;
+        return base ? base + pos * bufKindSize[kind] : NULL;
     }
     if (!(*env)->CallBooleanMethod(env, buf, mid_hasArray)) {
-        (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"),
-                         "macTAK GLES shim: Buffer is neither direct nor array-backed");
+        throwIllegalArgument(env, "macTAK GLES shim: Buffer is neither direct nor array-backed");
         return NULL;
     }
-    jint off = (*env)->CallIntMethod(env, buf, mid_arrayOffset);
+    size_t off = (size_t)(*env)->CallIntMethod(env, buf, mid_arrayOffset);
     ref->arr = (jarray)(*env)->CallObjectMethod(env, buf, mid_array);
-    ref->elem = elem;
-    switch (elem) {
-        case 1: ref->elems = (*env)->GetByteArrayElements(env, (jbyteArray)ref->arr, NULL); break;
-        case 2: ref->elems = (*env)->GetShortArrayElements(env, (jshortArray)ref->arr, NULL); break;
-        case 4: ref->elems = (*env)->IsInstanceOf(env, buf, cls_FloatBuffer)
-                    ? (void *)(*env)->GetFloatArrayElements(env, (jfloatArray)ref->arr, NULL)
-                    : (void *)(*env)->GetIntArrayElements(env, (jintArray)ref->arr, NULL); break;
-        default: ref->elems = (*env)->GetLongArrayElements(env, (jlongArray)ref->arr, NULL); ref->elem = 8; break;
+    ref->kind = kind;
+    switch (kind) {
+        case BUF_BYTE: ref->elems = (*env)->GetByteArrayElements(env, (jbyteArray)ref->arr, NULL); break;
+        case BUF_SHORT: ref->elems = (*env)->GetShortArrayElements(env, (jshortArray)ref->arr, NULL); break;
+        case BUF_CHAR: ref->elems = (*env)->GetCharArrayElements(env, (jcharArray)ref->arr, NULL); break;
+        case BUF_INT: ref->elems = (*env)->GetIntArrayElements(env, (jintArray)ref->arr, NULL); break;
+        case BUF_FLOAT: ref->elems = (*env)->GetFloatArrayElements(env, (jfloatArray)ref->arr, NULL); break;
+        case BUF_LONG: ref->elems = (*env)->GetLongArrayElements(env, (jlongArray)ref->arr, NULL); break;
+        case BUF_DOUBLE: ref->elems = (*env)->GetDoubleArrayElements(env, (jdoubleArray)ref->arr, NULL); break;
     }
-    if (ref->elem == 4 && (*env)->IsInstanceOf(env, buf, cls_FloatBuffer)) ref->elem = -4;  /* float marker */
-    return ref->elems ? (char *)ref->elems + (size_t)(off + pos) * (size_t)elem : NULL;
+    return ref->elems ? (char *)ref->elems + (off + pos) * bufKindSize[kind] : NULL;
 }
 
 /* A Buffer whose pointer GL keeps after the call returns (vertex attribute
@@ -76,30 +108,30 @@ static void *bufferAcquire(JNIEnv *env, jobject buf, int elem, BufRef *ref)
  * of a backing array is freed by bufferRelease, which would leave GL a
  * dangling pointer at draw time. Android throws IllegalArgumentException
  * for a non-direct Buffer here; so does this. */
-static void *bufferDirect(JNIEnv *env, jobject buf, int elem)
+static void *bufferDirect(JNIEnv *env, jobject buf)
 {
     if (!buf) return NULL;
     initBuffer(env);
     if (!(*env)->CallBooleanMethod(env, buf, mid_isDirect)) {
-        (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"),
-                         "Must use a native order direct Buffer");
+        throwIllegalArgument(env, "Must use a native order direct Buffer");
         return NULL;
     }
-    if (elem == 0) elem = bufferElemSize(env, buf);
-    jint pos = (*env)->CallIntMethod(env, buf, mid_position);
+    size_t pos = (size_t)(*env)->CallIntMethod(env, buf, mid_position);
     char *base = (char *)(*env)->GetDirectBufferAddress(env, buf);
-    return base ? base + (size_t)pos * (size_t)elem : NULL;
+    return base ? base + pos * bufKindSize[bufferKind(env, buf)] : NULL;
 }
 
 static void bufferRelease(JNIEnv *env, BufRef *ref)
 {
     if (!ref->arr || !ref->elems) return;
-    switch (ref->elem) {
-        case 1: (*env)->ReleaseByteArrayElements(env, (jbyteArray)ref->arr, (jbyte *)ref->elems, 0); break;
-        case 2: (*env)->ReleaseShortArrayElements(env, (jshortArray)ref->arr, (jshort *)ref->elems, 0); break;
-        case 4: (*env)->ReleaseIntArrayElements(env, (jintArray)ref->arr, (jint *)ref->elems, 0); break;
-        case -4: (*env)->ReleaseFloatArrayElements(env, (jfloatArray)ref->arr, (jfloat *)ref->elems, 0); break;
-        default: (*env)->ReleaseLongArrayElements(env, (jlongArray)ref->arr, (jlong *)ref->elems, 0); break;
+    switch (ref->kind) {
+        case BUF_BYTE: (*env)->ReleaseByteArrayElements(env, (jbyteArray)ref->arr, (jbyte *)ref->elems, 0); break;
+        case BUF_SHORT: (*env)->ReleaseShortArrayElements(env, (jshortArray)ref->arr, (jshort *)ref->elems, 0); break;
+        case BUF_CHAR: (*env)->ReleaseCharArrayElements(env, (jcharArray)ref->arr, (jchar *)ref->elems, 0); break;
+        case BUF_INT: (*env)->ReleaseIntArrayElements(env, (jintArray)ref->arr, (jint *)ref->elems, 0); break;
+        case BUF_FLOAT: (*env)->ReleaseFloatArrayElements(env, (jfloatArray)ref->arr, (jfloat *)ref->elems, 0); break;
+        case BUF_LONG: (*env)->ReleaseLongArrayElements(env, (jlongArray)ref->arr, (jlong *)ref->elems, 0); break;
+        case BUF_DOUBLE: (*env)->ReleaseDoubleArrayElements(env, (jdoubleArray)ref->arr, (jdouble *)ref->elems, 0); break;
     }
     (*env)->DeleteLocalRef(env, ref->arr);
     ref->arr = NULL; ref->elems = NULL;
@@ -115,8 +147,133 @@ static int arrayOutOfBounds(JNIEnv *env, jarray arr, jint offset, jlong needed)
     if (offset < 0) msg = "offset < 0";
     else if ((jlong)(*env)->GetArrayLength(env, arr) - offset < needed) msg = "length - offset < needed";
     if (!msg) return 0;
-    (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"), msg);
+    throwIllegalArgument(env, msg);
     return 1;
+}
+
+/* How many values glGetUniform*v writes for `location` of `program`: the
+ * component count of the uniform's type (16 for a mat4, 4 for a uvec4).
+ * Array elements are taken as consecutive locations from the array's
+ * base. 1 when nothing matches: GL then raises an error and writes nothing. */
+static jlong uniformComponents(GLenum type)
+{
+    switch (type) {
+        case GL_FLOAT_VEC2: case GL_INT_VEC2: case GL_UNSIGNED_INT_VEC2: case GL_BOOL_VEC2: return 2;
+        case GL_FLOAT_VEC3: case GL_INT_VEC3: case GL_UNSIGNED_INT_VEC3: case GL_BOOL_VEC3: return 3;
+        case GL_FLOAT_VEC4: case GL_INT_VEC4: case GL_UNSIGNED_INT_VEC4: case GL_BOOL_VEC4: case GL_FLOAT_MAT2: return 4;
+        case GL_FLOAT_MAT2x3: case GL_FLOAT_MAT3x2: return 6;
+        case GL_FLOAT_MAT2x4: case GL_FLOAT_MAT4x2: return 8;
+        case GL_FLOAT_MAT3: return 9;
+        case GL_FLOAT_MAT3x4: case GL_FLOAT_MAT4x3: return 12;
+        case GL_FLOAT_MAT4: return 16;
+        default: return 1;   /* scalars and samplers */
+    }
+}
+
+static jlong uniformNeededCount(GLuint program, GLint location)
+{
+    GLint count = 0;
+    if (location < 0 || !glIsProgram(program)) return 1;
+    glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &count);
+    for (GLint u = 0; u < count; u++) {
+        char name[256]; GLint size = 0; GLenum type = 0;
+        glGetActiveUniform(program, (GLuint)u, sizeof name, NULL, &size, &type, name);
+        char *br = strchr(name, '[');          /* arrays report "name[0]" */
+        if (br) *br = '\0';
+        GLint base = glGetUniformLocation(program, name);
+        if (base >= 0 && location >= base && location < base + (size > 0 ? size : 1)) return uniformComponents(type);
+    }
+    return 1;
+}
+
+/* glGetActiveUniformBlockiv writes one value, or for
+ * GL_UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES one per active uniform in the block. */
+static jlong uniformBlockNeededCount(GLuint program, GLuint block, GLenum pname)
+{
+    GLint n = 0;
+    if (pname != GL_UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES) return 1;
+    glGetActiveUniformBlockiv(program, block, GL_UNIFORM_BLOCK_ACTIVE_UNIFORMS, &n);
+    return n;
+}
+
+/* The major version of the current context: GL_VERSION reads "OpenGL ES N.M ...". */
+static int glesMajorVersion(void)
+{
+    const char *v = (const char *)glGetString(GL_VERSION);
+    return (v && !strncmp(v, "OpenGL ES ", 10)) ? v[10] - '0' : 0;
+}
+
+static jlong pixelStore(GLenum pname)
+{
+    GLint v = 0;
+    glGetIntegerv(pname, &v);
+    return v;
+}
+
+/* Bytes per pixel of a client-side (format, type); 0 for a pair the shim
+ * doesn't know, which then goes unchecked. */
+static jlong pixelSize(GLenum format, GLenum type)
+{
+    jlong components, size;
+    switch (type) {
+        case GL_UNSIGNED_SHORT_5_6_5: case GL_UNSIGNED_SHORT_4_4_4_4: case GL_UNSIGNED_SHORT_5_5_5_1: return 2;
+        case GL_UNSIGNED_INT_2_10_10_10_REV: case GL_UNSIGNED_INT_10F_11F_11F_REV:
+        case GL_UNSIGNED_INT_5_9_9_9_REV: case GL_UNSIGNED_INT_24_8: return 4;
+        case GL_FLOAT_32_UNSIGNED_INT_24_8_REV: return 8;
+        case GL_UNSIGNED_BYTE: case GL_BYTE: size = 1; break;
+        case GL_UNSIGNED_SHORT: case GL_SHORT: case GL_HALF_FLOAT: size = 2; break;
+        case GL_UNSIGNED_INT: case GL_INT: case GL_FLOAT: size = 4; break;
+        default: return 0;
+    }
+    switch (format) {
+        case GL_RED: case GL_RED_INTEGER: case GL_ALPHA: case GL_LUMINANCE: case GL_DEPTH_COMPONENT: components = 1; break;
+        case GL_RG: case GL_RG_INTEGER: case GL_LUMINANCE_ALPHA: components = 2; break;
+        case GL_RGB: case GL_RGB_INTEGER: components = 3; break;
+        case GL_RGBA: case GL_RGBA_INTEGER: components = 4; break;
+        default: return 0;
+    }
+    return components * size;
+}
+
+/* Bytes a pixel transfer reads (unpack: glTex*Image*) or writes (pack:
+ * glReadPixels) in client memory, by ES 3.0 §3.7.1 and §4.3.2: each row
+ * padded to the alignment, the row length, image height and skips from the
+ * pixel store state, the last row unpadded. depth 0 is a 2D transfer, which
+ * ignores the image parameters. 0 (no check) when a pixel buffer object is
+ * bound, because the pointer is then an offset into it, or when the
+ * (format, type) pair is unknown. */
+static jlong pixelBytes(int pack, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type)
+{
+    jlong bpp = pixelSize(format, type);
+    if (bpp == 0 || width <= 0 || height <= 0 || depth < 0) return 0;
+    int es3 = glesMajorVersion() >= 3;
+    if (es3 && pixelStore(pack ? GL_PIXEL_PACK_BUFFER_BINDING : GL_PIXEL_UNPACK_BUFFER_BINDING) != 0) return 0;
+    jlong align = pixelStore(pack ? GL_PACK_ALIGNMENT : GL_UNPACK_ALIGNMENT);
+    jlong rowLength = es3 ? pixelStore(pack ? GL_PACK_ROW_LENGTH : GL_UNPACK_ROW_LENGTH) : 0;
+    jlong skipPixels = es3 ? pixelStore(pack ? GL_PACK_SKIP_PIXELS : GL_UNPACK_SKIP_PIXELS) : 0;
+    jlong skipRows = es3 ? pixelStore(pack ? GL_PACK_SKIP_ROWS : GL_UNPACK_SKIP_ROWS) : 0;
+    jlong imageHeight = es3 && depth > 0 ? pixelStore(GL_UNPACK_IMAGE_HEIGHT) : 0;
+    jlong skipImages = es3 && depth > 0 ? pixelStore(GL_UNPACK_SKIP_IMAGES) : 0;
+    if (align < 1) align = 1;
+    jlong rowStride = ((rowLength > 0 ? rowLength : width) * bpp + align - 1) / align * align;
+    jlong imageStride = rowStride * (imageHeight > 0 ? imageHeight : height);
+    jlong images = depth > 0 ? depth : 1;
+    return skipImages * imageStride + skipRows * rowStride + skipPixels * bpp
+         + (images - 1) * imageStride + (jlong)(height - 1) * rowStride + (jlong)width * bpp;
+}
+
+/* Bytes glDrawElements* reads from client memory for `count` indices; 0 (no
+ * check) when an element array buffer is bound, because the pointer is then
+ * an offset into it. */
+static jlong indexBytes(GLsizei count, GLenum type)
+{
+    if (count <= 0 || pixelStore(GL_ELEMENT_ARRAY_BUFFER_BINDING) != 0) return 0;
+    switch (type) {
+        case GL_UNSIGNED_BYTE: return count;
+        case GL_UNSIGNED_SHORT: return (jlong)count * 2;
+        case GL_UNSIGNED_INT: return (jlong)count * 4;
+        default: return 0;
+    }
 }
 
 /* How many values a glGet*v query writes, as Android's getNeededCount has
@@ -242,230 +399,205 @@ static int attribIsInteger(GLuint index)
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glActiveTexture__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glActiveTexture((GLenum)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glAttachShader__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glAttachShader((GLuint)a0, (GLuint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBindAttribLocation__IILjava_lang_String_2(JNIEnv *env, jclass cls, jint a0, jint a1, jstring a2)
 {
-    const char *p2 = a2 ? (*env)->GetStringUTFChars(env, a2, NULL) : NULL;
+    const char *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetStringUTFChars(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glBindAttribLocation((GLuint)a0, (GLuint)a1, (const GLchar *)(uintptr_t)p2);
-    if (a2) (*env)->ReleaseStringUTFChars(env, a2, p2);
+release:
+    if (p2) (*env)->ReleaseStringUTFChars(env, a2, p2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBindBuffer__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glBindBuffer((GLenum)a0, (GLuint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBindFramebuffer__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glBindFramebuffer((GLenum)a0, (GLuint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBindRenderbuffer__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glBindRenderbuffer((GLenum)a0, (GLuint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBindTexture__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glBindTexture((GLenum)a0, (GLuint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBlendColor__FFFF(JNIEnv *env, jclass cls, jfloat a0, jfloat a1, jfloat a2, jfloat a3)
 {
-
     glBlendColor((GLfloat)a0, (GLfloat)a1, (GLfloat)a2, (GLfloat)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBlendEquation__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glBlendEquation((GLenum)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBlendEquationSeparate__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glBlendEquationSeparate((GLenum)a0, (GLenum)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBlendFunc__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glBlendFunc((GLenum)a0, (GLenum)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBlendFuncSeparate__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
 {
-
     glBlendFuncSeparate((GLenum)a0, (GLenum)a1, (GLenum)a2, (GLenum)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBufferData__IILjava_nio_Buffer_2I(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2, jint a3)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 0, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(a1), &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glBufferData((GLenum)a0, (GLsizeiptr)a1, (const void *)(uintptr_t)p2, (GLenum)a3);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBufferSubData__IIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 0, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)(a2), &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glBufferSubData((GLenum)a0, (GLintptr)a1, (GLsizeiptr)a2, (const void *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT jint JNICALL Java_android_opengl_GLES20_glCheckFramebufferStatus__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jint r = (jint)glCheckFramebufferStatus((GLenum)a0);
-
+    jint r = 0;
+    r = (jint)glCheckFramebufferStatus((GLenum)a0);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glClear__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glClear((GLbitfield)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glClearColor__FFFF(JNIEnv *env, jclass cls, jfloat a0, jfloat a1, jfloat a2, jfloat a3)
 {
-
     glClearColor((GLfloat)a0, (GLfloat)a1, (GLfloat)a2, (GLfloat)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glClearDepthf__F(JNIEnv *env, jclass cls, jfloat a0)
 {
-
     glClearDepthf((GLfloat)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glClearStencil__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glClearStencil((GLint)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glColorMask__ZZZZ(JNIEnv *env, jclass cls, jboolean a0, jboolean a1, jboolean a2, jboolean a3)
 {
-
     glColorMask((GLboolean)a0, (GLboolean)a1, (GLboolean)a2, (GLboolean)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glCompileShader__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glCompileShader((GLuint)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glCompressedTexImage2D__IIIIIIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jobject a7)
 {
-    BufRef b7; void *p7 = bufferAcquire(env, a7, 0, &b7);
+    BufRef b7; void *p7 = bufferAcquire(env, a7, (jlong)(a6), &b7);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glCompressedTexImage2D((GLenum)a0, (GLint)a1, (GLenum)a2, (GLsizei)a3, (GLsizei)a4, (GLint)a5, (GLsizei)a6, (const void *)(uintptr_t)p7);
+release:
     bufferRelease(env, &b7);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glCompressedTexSubImage2D__IIIIIIIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jobject a8)
 {
-    BufRef b8; void *p8 = bufferAcquire(env, a8, 0, &b8);
+    BufRef b8; void *p8 = bufferAcquire(env, a8, (jlong)(a7), &b8);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glCompressedTexSubImage2D((GLenum)a0, (GLint)a1, (GLint)a2, (GLint)a3, (GLsizei)a4, (GLsizei)a5, (GLenum)a6, (GLsizei)a7, (const void *)(uintptr_t)p8);
+release:
     bufferRelease(env, &b8);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glCopyTexImage2D__IIIIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7)
 {
-
     glCopyTexImage2D((GLenum)a0, (GLint)a1, (GLenum)a2, (GLint)a3, (GLint)a4, (GLsizei)a5, (GLsizei)a6, (GLint)a7);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glCopyTexSubImage2D__IIIIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7)
 {
-
     glCopyTexSubImage2D((GLenum)a0, (GLint)a1, (GLint)a2, (GLint)a3, (GLint)a4, (GLint)a5, (GLsizei)a6, (GLsizei)a7);
-
 }
 
 JNIEXPORT jint JNICALL Java_android_opengl_GLES20_glCreateProgram__(JNIEnv *env, jclass cls)
 {
-
-    jint r = (jint)glCreateProgram();
-
+    jint r = 0;
+    r = (jint)glCreateProgram();
     return r;
 }
 
 JNIEXPORT jint JNICALL Java_android_opengl_GLES20_glCreateShader__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jint r = (jint)glCreateShader((GLenum)a0);
-
+    jint r = 0;
+    r = (jint)glCreateShader((GLenum)a0);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glCullFace__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glCullFace((GLenum)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteBuffers__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteBuffers((GLsizei)a0, (const GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteBuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteBuffers((GLsizei)a0, (const GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteFramebuffers__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteFramebuffers((GLsizei)a0, (const GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteFramebuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteFramebuffers((GLsizei)a0, (const GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
@@ -478,73 +610,69 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteProgram__I(JNIEnv *env
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteRenderbuffers__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteRenderbuffers((GLsizei)a0, (const GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteRenderbuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteRenderbuffers((GLsizei)a0, (const GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteShader__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glDeleteShader((GLuint)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteTextures__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteTextures((GLsizei)a0, (const GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteTextures__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteTextures((GLsizei)a0, (const GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDepthFunc__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glDepthFunc((GLenum)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDepthMask__Z(JNIEnv *env, jclass cls, jboolean a0)
 {
-
     glDepthMask((GLboolean)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDepthRangef__FF(JNIEnv *env, jclass cls, jfloat a0, jfloat a1)
 {
-
     glDepthRangef((GLfloat)a0, (GLfloat)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDetachShader__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glDetachShader((GLuint)a0, (GLuint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDisable__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glDisable((GLenum)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDisableVertexAttribArray__I(JNIEnv *env, jclass cls, jint a0)
@@ -552,35 +680,30 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDisableVertexAttribArray__I(
     if (a0 < 0) { attribMinusOne(env, "glDisableVertexAttribArray"); return; }
 
     glDisableVertexAttribArray((GLuint)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDrawArrays__III(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2)
 {
-
     glDrawArrays((GLenum)a0, (GLint)a1, (GLsizei)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDrawElements__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
 {
-
     glDrawElements((GLenum)a0, (GLsizei)a1, (GLenum)a2, (const void *)(intptr_t)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDrawElements__IIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 0, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)(indexBytes(a1, (GLenum)a2)), &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDrawElements((GLenum)a0, (GLsizei)a1, (GLenum)a2, (const void *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glEnable__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glEnable((GLenum)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glEnableVertexAttribArray__I(JNIEnv *env, jclass cls, jint a0)
@@ -588,108 +711,111 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glEnableVertexAttribArray__I(J
     if (a0 < 0) { attribMinusOne(env, "glEnableVertexAttribArray"); return; }
 
     glEnableVertexAttribArray((GLuint)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glFinish__(JNIEnv *env, jclass cls)
 {
-
     glFinish();
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glFlush__(JNIEnv *env, jclass cls)
 {
-
     glFlush();
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glFramebufferRenderbuffer__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
 {
-
     glFramebufferRenderbuffer((GLenum)a0, (GLenum)a1, (GLenum)a2, (GLuint)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glFramebufferTexture2D__IIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4)
 {
-
     glFramebufferTexture2D((GLenum)a0, (GLenum)a1, (GLenum)a2, (GLuint)a3, (GLint)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glFrontFace__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glFrontFace((GLenum)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenBuffers__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenBuffers((GLsizei)a0, (GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenBuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenBuffers((GLsizei)a0, (GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenerateMipmap__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glGenerateMipmap((GLenum)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenFramebuffers__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenFramebuffers((GLsizei)a0, (GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenFramebuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenFramebuffers((GLsizei)a0, (GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenRenderbuffers__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenRenderbuffers((GLsizei)a0, (GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenRenderbuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenRenderbuffers((GLsizei)a0, (GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenTextures__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenTextures((GLsizei)a0, (GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenTextures__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenTextures((GLsizei)a0, (GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
@@ -699,27 +825,36 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetActiveAttrib__III_3II_3II
     if (arrayOutOfBounds(env, a5, a6, 1)) return;
     if (arrayOutOfBounds(env, a7, a8, 1)) return;
     if (arrayOutOfBounds(env, a9, a10, a2)) return;
-    jint *p3 = a3 ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
-    jint *p5 = a5 ? (*env)->GetIntArrayElements(env, a5, NULL) : NULL;
-    jint *p7 = a7 ? (*env)->GetIntArrayElements(env, a7, NULL) : NULL;
-    jbyte *p9 = a9 ? (*env)->GetByteArrayElements(env, a9, NULL) : NULL;
+    jint *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
+    jint *p5 = a5 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a5, NULL) : NULL;
+    jint *p7 = a7 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a7, NULL) : NULL;
+    jbyte *p9 = a9 && !(*env)->ExceptionCheck(env) ? (*env)->GetByteArrayElements(env, a9, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetActiveAttrib((GLuint)a0, (GLuint)a1, (GLsizei)a2, (GLsizei *)(uintptr_t)(p3 ? p3 + a4 : NULL), (GLint *)(uintptr_t)(p5 ? p5 + a6 : NULL), (GLenum *)(uintptr_t)(p7 ? p7 + a8 : NULL), (GLchar *)(uintptr_t)(p9 ? p9 + a10 : NULL));
-    if (a3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
-    if (a5) (*env)->ReleaseIntArrayElements(env, a5, p5, 0);
-    if (a7) (*env)->ReleaseIntArrayElements(env, a7, p7, 0);
-    if (a9) (*env)->ReleaseByteArrayElements(env, a9, p9, 0);
+release:
+    if (p3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
+    if (p5) (*env)->ReleaseIntArrayElements(env, a5, p5, 0);
+    if (p7) (*env)->ReleaseIntArrayElements(env, a7, p7, 0);
+    if (p9) (*env)->ReleaseByteArrayElements(env, a9, p9, 0);
 }
 
 JNIEXPORT jobject JNICALL Java_android_opengl_GLES20_glGetActiveAttrib__II_3II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3, jintArray a4, jint a5)
 {
+    if (!a2 || !a4) { throwIllegalArgument(env, a2 ? "type == null" : "size == null"); return NULL; }
+    if (arrayOutOfBounds(env, a2, a3, 1) || arrayOutOfBounds(env, a4, a5, 1)) return NULL;
     GLint len = 0; glGetProgramiv((GLuint)a0, GL_ACTIVE_ATTRIBUTE_MAX_LENGTH, &len);
-    char *buf = (char *)calloc((size_t)len + 1, 1);
+    char *buf = (char *)calloc((size_t)(len > 0 ? len : 0) + 1, 1);
+    if (!buf) { (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/OutOfMemoryError"), "glGetActiveAttrib"); return NULL; }
     jint *size = (*env)->GetIntArrayElements(env, a2, NULL);
-    jint *type = (*env)->GetIntArrayElements(env, a4, NULL);
-    glGetActiveAttrib((GLuint)a0, (GLuint)a1, len, NULL, (GLint *)(size + a3), (GLenum *)(type + a5), buf);
-    (*env)->ReleaseIntArrayElements(env, a2, size, 0);
-    (*env)->ReleaseIntArrayElements(env, a4, type, 0);
-    jstring s = (*env)->NewStringUTF(env, buf); free(buf); return s;
+    jint *type = size ? (*env)->GetIntArrayElements(env, a4, NULL) : NULL;
+    jstring s = NULL;
+    if (type) {
+        glGetActiveAttrib((GLuint)a0, (GLuint)a1, len, NULL, (GLint *)(size + a3), (GLenum *)(type + a5), buf);
+        s = (*env)->NewStringUTF(env, buf);
+    }
+    if (type) (*env)->ReleaseIntArrayElements(env, a4, type, 0);
+    if (size) (*env)->ReleaseIntArrayElements(env, a2, size, 0);
+    free(buf); return s;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetActiveUniform__III_3II_3II_3II_3BI(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jintArray a3, jint a4, jintArray a5, jint a6, jintArray a7, jint a8, jbyteArray a9, jint a10)
@@ -728,152 +863,191 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetActiveUniform__III_3II_3I
     if (arrayOutOfBounds(env, a5, a6, 1)) return;
     if (arrayOutOfBounds(env, a7, a8, 1)) return;
     if (arrayOutOfBounds(env, a9, a10, a2)) return;
-    jint *p3 = a3 ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
-    jint *p5 = a5 ? (*env)->GetIntArrayElements(env, a5, NULL) : NULL;
-    jint *p7 = a7 ? (*env)->GetIntArrayElements(env, a7, NULL) : NULL;
-    jbyte *p9 = a9 ? (*env)->GetByteArrayElements(env, a9, NULL) : NULL;
+    jint *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
+    jint *p5 = a5 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a5, NULL) : NULL;
+    jint *p7 = a7 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a7, NULL) : NULL;
+    jbyte *p9 = a9 && !(*env)->ExceptionCheck(env) ? (*env)->GetByteArrayElements(env, a9, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetActiveUniform((GLuint)a0, (GLuint)a1, (GLsizei)a2, (GLsizei *)(uintptr_t)(p3 ? p3 + a4 : NULL), (GLint *)(uintptr_t)(p5 ? p5 + a6 : NULL), (GLenum *)(uintptr_t)(p7 ? p7 + a8 : NULL), (GLchar *)(uintptr_t)(p9 ? p9 + a10 : NULL));
-    if (a3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
-    if (a5) (*env)->ReleaseIntArrayElements(env, a5, p5, 0);
-    if (a7) (*env)->ReleaseIntArrayElements(env, a7, p7, 0);
-    if (a9) (*env)->ReleaseByteArrayElements(env, a9, p9, 0);
+release:
+    if (p3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
+    if (p5) (*env)->ReleaseIntArrayElements(env, a5, p5, 0);
+    if (p7) (*env)->ReleaseIntArrayElements(env, a7, p7, 0);
+    if (p9) (*env)->ReleaseByteArrayElements(env, a9, p9, 0);
 }
 
 JNIEXPORT jobject JNICALL Java_android_opengl_GLES20_glGetActiveUniform__II_3II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3, jintArray a4, jint a5)
 {
+    if (!a2 || !a4) { throwIllegalArgument(env, a2 ? "type == null" : "size == null"); return NULL; }
+    if (arrayOutOfBounds(env, a2, a3, 1) || arrayOutOfBounds(env, a4, a5, 1)) return NULL;
     GLint len = 0; glGetProgramiv((GLuint)a0, GL_ACTIVE_UNIFORM_MAX_LENGTH, &len);
-    char *buf = (char *)calloc((size_t)len + 1, 1);
+    char *buf = (char *)calloc((size_t)(len > 0 ? len : 0) + 1, 1);
+    if (!buf) { (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/OutOfMemoryError"), "glGetActiveUniform"); return NULL; }
     jint *size = (*env)->GetIntArrayElements(env, a2, NULL);
-    jint *type = (*env)->GetIntArrayElements(env, a4, NULL);
-    glGetActiveUniform((GLuint)a0, (GLuint)a1, len, NULL, (GLint *)(size + a3), (GLenum *)(type + a5), buf);
-    (*env)->ReleaseIntArrayElements(env, a2, size, 0);
-    (*env)->ReleaseIntArrayElements(env, a4, type, 0);
-    jstring s = (*env)->NewStringUTF(env, buf); free(buf); return s;
+    jint *type = size ? (*env)->GetIntArrayElements(env, a4, NULL) : NULL;
+    jstring s = NULL;
+    if (type) {
+        glGetActiveUniform((GLuint)a0, (GLuint)a1, len, NULL, (GLint *)(size + a3), (GLenum *)(type + a5), buf);
+        s = (*env)->NewStringUTF(env, buf);
+    }
+    if (type) (*env)->ReleaseIntArrayElements(env, a4, type, 0);
+    if (size) (*env)->ReleaseIntArrayElements(env, a2, size, 0);
+    free(buf); return s;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetAttachedShaders__II_3II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3, jintArray a4, jint a5)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
     if (arrayOutOfBounds(env, a4, a5, a1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
-    jint *p4 = a4 ? (*env)->GetIntArrayElements(env, a4, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p4 = a4 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a4, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetAttachedShaders((GLuint)a0, (GLsizei)a1, (GLsizei *)(uintptr_t)(p2 ? p2 + a3 : NULL), (GLuint *)(uintptr_t)(p4 ? p4 + a5 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
-    if (a4) (*env)->ReleaseIntArrayElements(env, a4, p4, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+    if (p4) (*env)->ReleaseIntArrayElements(env, a4, p4, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetAttachedShaders__IILjava_nio_IntBuffer_2Ljava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2, jobject a3)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)(a1) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetAttachedShaders((GLuint)a0, (GLsizei)a1, (GLsizei *)(uintptr_t)p2, (GLuint *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b2);
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT jint JNICALL Java_android_opengl_GLES20_glGetAttribLocation__ILjava_lang_String_2(JNIEnv *env, jclass cls, jint a0, jstring a1)
 {
-    const char *p1 = a1 ? (*env)->GetStringUTFChars(env, a1, NULL) : NULL;
-    jint r = (jint)glGetAttribLocation((GLuint)a0, (const GLchar *)(uintptr_t)p1);
-    if (a1) (*env)->ReleaseStringUTFChars(env, a1, p1);
+    jint r = 0;
+    const char *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetStringUTFChars(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
+    r = (jint)glGetAttribLocation((GLuint)a0, (const GLchar *)(uintptr_t)p1);
+release:
+    if (p1) (*env)->ReleaseStringUTFChars(env, a1, p1);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetBooleanv__I_3ZI(JNIEnv *env, jclass cls, jint a0, jbooleanArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, getNeededCount((GLenum)a0))) return;
-    jboolean *p1 = a1 ? (*env)->GetBooleanArrayElements(env, a1, NULL) : NULL;
+    jboolean *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetBooleanArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetBooleanv((GLenum)a0, (GLboolean *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseBooleanArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseBooleanArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetBooleanv__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(getNeededCount((GLenum)a0)) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetBooleanv((GLenum)a0, (GLboolean *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetBufferParameteriv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetBufferParameteriv((GLenum)a0, (GLenum)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetBufferParameteriv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetBufferParameteriv((GLenum)a0, (GLenum)a1, (GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT jint JNICALL Java_android_opengl_GLES20_glGetError__(JNIEnv *env, jclass cls)
 {
-
-    jint r = (jint)glGetError();
-
+    jint r = 0;
+    r = (jint)glGetError();
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetFloatv__I_3FI(JNIEnv *env, jclass cls, jint a0, jfloatArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, getNeededCount((GLenum)a0))) return;
-    jfloat *p1 = a1 ? (*env)->GetFloatArrayElements(env, a1, NULL) : NULL;
+    jfloat *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetFloatv((GLenum)a0, (GLfloat *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseFloatArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseFloatArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetFloatv__ILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(getNeededCount((GLenum)a0)) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetFloatv((GLenum)a0, (GLfloat *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetFramebufferAttachmentParameteriv__III_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jintArray a3, jint a4)
 {
     if (arrayOutOfBounds(env, a3, a4, 1)) return;
-    jint *p3 = a3 ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
+    jint *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetFramebufferAttachmentParameteriv((GLenum)a0, (GLenum)a1, (GLenum)a2, (GLint *)(uintptr_t)(p3 ? p3 + a4 : NULL));
-    if (a3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
+release:
+    if (p3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetFramebufferAttachmentParameteriv__IIILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)(1) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetFramebufferAttachmentParameteriv((GLenum)a0, (GLenum)a1, (GLenum)a2, (GLint *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetIntegerv__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, getNeededCount((GLenum)a0))) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetIntegerv((GLenum)a0, (GLint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetIntegerv__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(getNeededCount((GLenum)a0)) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetIntegerv((GLenum)a0, (GLint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetProgramiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetProgramiv((GLuint)a0, (GLenum)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetProgramiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetProgramiv((GLuint)a0, (GLenum)a1, (GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
@@ -888,30 +1062,38 @@ JNIEXPORT jobject JNICALL Java_android_opengl_GLES20_glGetProgramInfoLog__I(JNIE
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetRenderbufferParameteriv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetRenderbufferParameteriv((GLenum)a0, (GLenum)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetRenderbufferParameteriv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetRenderbufferParameteriv((GLenum)a0, (GLenum)a1, (GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetShaderiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetShaderiv((GLuint)a0, (GLenum)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetShaderiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetShaderiv((GLuint)a0, (GLenum)a1, (GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
@@ -927,18 +1109,22 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetShaderPrecisionFormat__II
 {
     if (arrayOutOfBounds(env, a2, a3, 2)) return;
     if (arrayOutOfBounds(env, a4, a5, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
-    jint *p4 = a4 ? (*env)->GetIntArrayElements(env, a4, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p4 = a4 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a4, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetShaderPrecisionFormat((GLenum)a0, (GLenum)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL), (GLint *)(uintptr_t)(p4 ? p4 + a5 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
-    if (a4) (*env)->ReleaseIntArrayElements(env, a4, p4, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+    if (p4) (*env)->ReleaseIntArrayElements(env, a4, p4, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetShaderPrecisionFormat__IILjava_nio_IntBuffer_2Ljava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2, jobject a3)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(2) * 4, &b2);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)(1) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetShaderPrecisionFormat((GLenum)a0, (GLenum)a1, (GLint *)(uintptr_t)p2, (GLint *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b2);
     bufferRelease(env, &b3);
 }
@@ -947,11 +1133,13 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetShaderSource__II_3II_3BI(
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
     if (arrayOutOfBounds(env, a4, a5, a1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
-    jbyte *p4 = a4 ? (*env)->GetByteArrayElements(env, a4, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jbyte *p4 = a4 && !(*env)->ExceptionCheck(env) ? (*env)->GetByteArrayElements(env, a4, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetShaderSource((GLuint)a0, (GLsizei)a1, (GLsizei *)(uintptr_t)(p2 ? p2 + a3 : NULL), (GLchar *)(uintptr_t)(p4 ? p4 + a5 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
-    if (a4) (*env)->ReleaseByteArrayElements(env, a4, p4, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+    if (p4) (*env)->ReleaseByteArrayElements(env, a4, p4, 0);
 }
 
 JNIEXPORT jobject JNICALL Java_android_opengl_GLES20_glGetString__I(JNIEnv *env, jclass cls, jint a0)
@@ -963,242 +1151,250 @@ JNIEXPORT jobject JNICALL Java_android_opengl_GLES20_glGetString__I(JNIEnv *env,
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetTexParameterfv__II_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloatArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jfloat *p2 = a2 ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    jfloat *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetTexParameterfv((GLenum)a0, (GLenum)a1, (GLfloat *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetTexParameterfv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetTexParameterfv((GLenum)a0, (GLenum)a1, (GLfloat *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetTexParameteriv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetTexParameteriv((GLenum)a0, (GLenum)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetTexParameteriv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetTexParameteriv((GLenum)a0, (GLenum)a1, (GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetUniformfv__II_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloatArray a2, jint a3)
 {
-    if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jfloat *p2 = a2 ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if (arrayOutOfBounds(env, a2, a3, uniformNeededCount((GLuint)a0, a1))) return;
+    jfloat *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetUniformfv((GLuint)a0, (GLint)a1, (GLfloat *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetUniformfv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(uniformNeededCount((GLuint)a0, a1)) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetUniformfv((GLuint)a0, (GLint)a1, (GLfloat *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetUniformiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
-    if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if (arrayOutOfBounds(env, a2, a3, uniformNeededCount((GLuint)a0, a1))) return;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetUniformiv((GLuint)a0, (GLint)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetUniformiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(uniformNeededCount((GLuint)a0, a1)) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetUniformiv((GLuint)a0, (GLint)a1, (GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT jint JNICALL Java_android_opengl_GLES20_glGetUniformLocation__ILjava_lang_String_2(JNIEnv *env, jclass cls, jint a0, jstring a1)
 {
-    const char *p1 = a1 ? (*env)->GetStringUTFChars(env, a1, NULL) : NULL;
-    jint r = (jint)glGetUniformLocation((GLuint)a0, (const GLchar *)(uintptr_t)p1);
-    if (a1) (*env)->ReleaseStringUTFChars(env, a1, p1);
+    jint r = 0;
+    const char *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetStringUTFChars(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
+    r = (jint)glGetUniformLocation((GLuint)a0, (const GLchar *)(uintptr_t)p1);
+release:
+    if (p1) (*env)->ReleaseStringUTFChars(env, a1, p1);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetVertexAttribfv__II_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloatArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (a1 == GL_CURRENT_VERTEX_ATTRIB ? 4 : 1))) return;
-    jfloat *p2 = a2 ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    jfloat *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetVertexAttribfv((GLuint)a0, (GLenum)a1, (GLfloat *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetVertexAttribfv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((a1 == GL_CURRENT_VERTEX_ATTRIB ? 4 : 1)) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetVertexAttribfv((GLuint)a0, (GLenum)a1, (GLfloat *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetVertexAttribiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (a1 == GL_CURRENT_VERTEX_ATTRIB ? 4 : 1))) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetVertexAttribiv((GLuint)a0, (GLenum)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetVertexAttribiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((a1 == GL_CURRENT_VERTEX_ATTRIB ? 4 : 1)) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetVertexAttribiv((GLuint)a0, (GLenum)a1, (GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glHint__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glHint((GLenum)a0, (GLenum)a1);
-
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES20_glIsBuffer__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glIsBuffer((GLuint)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsBuffer((GLuint)a0);
     return r;
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES20_glIsEnabled__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glIsEnabled((GLenum)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsEnabled((GLenum)a0);
     return r;
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES20_glIsFramebuffer__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glIsFramebuffer((GLuint)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsFramebuffer((GLuint)a0);
     return r;
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES20_glIsProgram__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glIsProgram((GLuint)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsProgram((GLuint)a0);
     return r;
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES20_glIsRenderbuffer__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glIsRenderbuffer((GLuint)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsRenderbuffer((GLuint)a0);
     return r;
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES20_glIsShader__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glIsShader((GLuint)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsShader((GLuint)a0);
     return r;
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES20_glIsTexture__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glIsTexture((GLuint)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsTexture((GLuint)a0);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glLineWidth__F(JNIEnv *env, jclass cls, jfloat a0)
 {
-
     glLineWidth((GLfloat)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glLinkProgram__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glLinkProgram((GLuint)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glPixelStorei__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glPixelStorei((GLenum)a0, (GLint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glPolygonOffset__FF(JNIEnv *env, jclass cls, jfloat a0, jfloat a1)
 {
-
     glPolygonOffset((GLfloat)a0, (GLfloat)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glReadPixels__IIIIIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jobject a6)
 {
-    BufRef b6; void *p6 = bufferAcquire(env, a6, 0, &b6);
+    BufRef b6; void *p6 = bufferAcquire(env, a6, (jlong)(pixelBytes(1, a2, a3, 0, (GLenum)a4, (GLenum)a5)), &b6);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glReadPixels((GLint)a0, (GLint)a1, (GLsizei)a2, (GLsizei)a3, (GLenum)a4, (GLenum)a5, (void *)(uintptr_t)p6);
+release:
     bufferRelease(env, &b6);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glReleaseShaderCompiler__(JNIEnv *env, jclass cls)
 {
-
     glReleaseShaderCompiler();
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glRenderbufferStorage__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
 {
-
     glRenderbufferStorage((GLenum)a0, (GLenum)a1, (GLsizei)a2, (GLsizei)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glSampleCoverage__FZ(JNIEnv *env, jclass cls, jfloat a0, jboolean a1)
 {
-
     glSampleCoverage((GLfloat)a0, (GLboolean)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glScissor__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
 {
-
     glScissor((GLint)a0, (GLint)a1, (GLsizei)a2, (GLsizei)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glShaderBinary__I_3IIILjava_nio_Buffer_2I(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2, jint a3, jobject a4, jint a5)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
-    BufRef b4; void *p4 = bufferAcquire(env, a4, 0, &b4);
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    BufRef b4; void *p4 = bufferAcquire(env, a4, (jlong)(a5), &b4);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glShaderBinary((GLsizei)a0, (const GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL), (GLenum)a3, (const void *)(uintptr_t)p4, (GLsizei)a5);
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
     bufferRelease(env, &b4);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glShaderBinary__ILjava_nio_IntBuffer_2ILjava_nio_Buffer_2I(JNIEnv *env, jclass cls, jint a0, jobject a1, jint a2, jobject a3, jint a4)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 0, &b3);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)(a4), &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glShaderBinary((GLsizei)a0, (const GLuint *)(uintptr_t)p1, (GLenum)a2, (const void *)(uintptr_t)p3, (GLsizei)a4);
+release:
     bufferRelease(env, &b1);
     bufferRelease(env, &b3);
 }
@@ -1213,337 +1409,357 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glShaderSource__ILjava_lang_St
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glStencilFunc__III(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2)
 {
-
     glStencilFunc((GLenum)a0, (GLint)a1, (GLuint)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glStencilFuncSeparate__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
 {
-
     glStencilFuncSeparate((GLenum)a0, (GLenum)a1, (GLint)a2, (GLuint)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glStencilMask__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glStencilMask((GLuint)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glStencilMaskSeparate__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glStencilMaskSeparate((GLenum)a0, (GLuint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glStencilOp__III(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2)
 {
-
     glStencilOp((GLenum)a0, (GLenum)a1, (GLenum)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glStencilOpSeparate__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
 {
-
     glStencilOpSeparate((GLenum)a0, (GLenum)a1, (GLenum)a2, (GLenum)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glTexImage2D__IIIIIIIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jobject a8)
 {
-    BufRef b8; void *p8 = bufferAcquire(env, a8, 0, &b8);
+    BufRef b8; void *p8 = bufferAcquire(env, a8, (jlong)(pixelBytes(0, a3, a4, 0, (GLenum)a6, (GLenum)a7)), &b8);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glTexImage2D((GLenum)a0, (GLint)a1, (GLint)a2, (GLsizei)a3, (GLsizei)a4, (GLint)a5, (GLenum)a6, (GLenum)a7, (const void *)(uintptr_t)p8);
+release:
     bufferRelease(env, &b8);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glTexParameterf__IIF(JNIEnv *env, jclass cls, jint a0, jint a1, jfloat a2)
 {
-
     glTexParameterf((GLenum)a0, (GLenum)a1, (GLfloat)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glTexParameterfv__II_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloatArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jfloat *p2 = a2 ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    jfloat *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glTexParameterfv((GLenum)a0, (GLenum)a1, (const GLfloat *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glTexParameterfv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glTexParameterfv((GLenum)a0, (GLenum)a1, (const GLfloat *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glTexParameteri__III(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2)
 {
-
     glTexParameteri((GLenum)a0, (GLenum)a1, (GLint)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glTexParameteriv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glTexParameteriv((GLenum)a0, (GLenum)a1, (const GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glTexParameteriv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glTexParameteriv((GLenum)a0, (GLenum)a1, (const GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glTexSubImage2D__IIIIIIIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jobject a8)
 {
-    BufRef b8; void *p8 = bufferAcquire(env, a8, 0, &b8);
+    BufRef b8; void *p8 = bufferAcquire(env, a8, (jlong)(pixelBytes(0, a4, a5, 0, (GLenum)a6, (GLenum)a7)), &b8);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glTexSubImage2D((GLenum)a0, (GLint)a1, (GLint)a2, (GLint)a3, (GLsizei)a4, (GLsizei)a5, (GLenum)a6, (GLenum)a7, (const void *)(uintptr_t)p8);
+release:
     bufferRelease(env, &b8);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1f__IF(JNIEnv *env, jclass cls, jint a0, jfloat a1)
 {
-
     glUniform1f((GLint)a0, (GLfloat)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1fv__II_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloatArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 1)) return;
-    jfloat *p2 = a2 ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    jfloat *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform1fv((GLint)a0, (GLsizei)a1, (const GLfloat *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1fv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform1fv((GLint)a0, (GLsizei)a1, (const GLfloat *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1i__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glUniform1i((GLint)a0, (GLint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1iv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform1iv((GLint)a0, (GLsizei)a1, (const GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1iv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform1iv((GLint)a0, (GLsizei)a1, (const GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2f__IFF(JNIEnv *env, jclass cls, jint a0, jfloat a1, jfloat a2)
 {
-
     glUniform2f((GLint)a0, (GLfloat)a1, (GLfloat)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2fv__II_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloatArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 2)) return;
-    jfloat *p2 = a2 ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    jfloat *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform2fv((GLint)a0, (GLsizei)a1, (const GLfloat *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2fv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 2) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform2fv((GLint)a0, (GLsizei)a1, (const GLfloat *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2i__III(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2)
 {
-
     glUniform2i((GLint)a0, (GLint)a1, (GLint)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2iv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 2)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform2iv((GLint)a0, (GLsizei)a1, (const GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2iv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 2) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform2iv((GLint)a0, (GLsizei)a1, (const GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3f__IFFF(JNIEnv *env, jclass cls, jint a0, jfloat a1, jfloat a2, jfloat a3)
 {
-
     glUniform3f((GLint)a0, (GLfloat)a1, (GLfloat)a2, (GLfloat)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3fv__II_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloatArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 3)) return;
-    jfloat *p2 = a2 ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    jfloat *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform3fv((GLint)a0, (GLsizei)a1, (const GLfloat *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3fv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 3) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform3fv((GLint)a0, (GLsizei)a1, (const GLfloat *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3i__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
 {
-
     glUniform3i((GLint)a0, (GLint)a1, (GLint)a2, (GLint)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3iv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 3)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform3iv((GLint)a0, (GLsizei)a1, (const GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3iv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 3) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform3iv((GLint)a0, (GLsizei)a1, (const GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4f__IFFFF(JNIEnv *env, jclass cls, jint a0, jfloat a1, jfloat a2, jfloat a3, jfloat a4)
 {
-
     glUniform4f((GLint)a0, (GLfloat)a1, (GLfloat)a2, (GLfloat)a3, (GLfloat)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4fv__II_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloatArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 4)) return;
-    jfloat *p2 = a2 ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    jfloat *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform4fv((GLint)a0, (GLsizei)a1, (const GLfloat *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4fv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 4) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform4fv((GLint)a0, (GLsizei)a1, (const GLfloat *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4i__IIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4)
 {
-
     glUniform4i((GLint)a0, (GLint)a1, (GLint)a2, (GLint)a3, (GLint)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4iv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 4)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform4iv((GLint)a0, (GLsizei)a1, (const GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4iv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 4) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform4iv((GLint)a0, (GLsizei)a1, (const GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix2fv__IIZ_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jfloatArray a3, jint a4)
 {
     if (arrayOutOfBounds(env, a3, a4, (jlong)a1 * 4)) return;
-    jfloat *p3 = a3 ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    jfloat *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix2fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)(p3 ? p3 + a4 : NULL));
-    if (a3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
+release:
+    if (p3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix2fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)((jlong)a1 * 4) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix2fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix3fv__IIZ_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jfloatArray a3, jint a4)
 {
     if (arrayOutOfBounds(env, a3, a4, (jlong)a1 * 9)) return;
-    jfloat *p3 = a3 ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    jfloat *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix3fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)(p3 ? p3 + a4 : NULL));
-    if (a3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
+release:
+    if (p3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix3fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)((jlong)a1 * 9) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix3fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix4fv__IIZ_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jfloatArray a3, jint a4)
 {
     if (arrayOutOfBounds(env, a3, a4, (jlong)a1 * 16)) return;
-    jfloat *p3 = a3 ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    jfloat *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix4fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)(p3 ? p3 + a4 : NULL));
-    if (a3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
+release:
+    if (p3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix4fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)((jlong)a1 * 16) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix4fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUseProgram__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glUseProgram((GLuint)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glValidateProgram__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glValidateProgram((GLuint)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib1f__IF(JNIEnv *env, jclass cls, jint a0, jfloat a1)
@@ -1551,23 +1767,26 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib1f__IF(JNIEnv *e
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib1f"); return; }
 
     glVertexAttrib1f((GLuint)a0, (GLfloat)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib1fv__I_3FI(JNIEnv *env, jclass cls, jint a0, jfloatArray a1, jint a2)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib1fv"); return; }
     if (arrayOutOfBounds(env, a1, a2, 1)) return;
-    jfloat *p1 = a1 ? (*env)->GetFloatArrayElements(env, a1, NULL) : NULL;
+    jfloat *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttrib1fv((GLuint)a0, (const GLfloat *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseFloatArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseFloatArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib1fv__ILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib1fv"); return; }
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(1) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttrib1fv((GLuint)a0, (const GLfloat *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
@@ -1576,23 +1795,26 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib2f__IFF(JNIEnv *
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib2f"); return; }
 
     glVertexAttrib2f((GLuint)a0, (GLfloat)a1, (GLfloat)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib2fv__I_3FI(JNIEnv *env, jclass cls, jint a0, jfloatArray a1, jint a2)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib2fv"); return; }
     if (arrayOutOfBounds(env, a1, a2, 2)) return;
-    jfloat *p1 = a1 ? (*env)->GetFloatArrayElements(env, a1, NULL) : NULL;
+    jfloat *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttrib2fv((GLuint)a0, (const GLfloat *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseFloatArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseFloatArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib2fv__ILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib2fv"); return; }
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(2) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttrib2fv((GLuint)a0, (const GLfloat *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
@@ -1601,23 +1823,26 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib3f__IFFF(JNIEnv 
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib3f"); return; }
 
     glVertexAttrib3f((GLuint)a0, (GLfloat)a1, (GLfloat)a2, (GLfloat)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib3fv__I_3FI(JNIEnv *env, jclass cls, jint a0, jfloatArray a1, jint a2)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib3fv"); return; }
     if (arrayOutOfBounds(env, a1, a2, 3)) return;
-    jfloat *p1 = a1 ? (*env)->GetFloatArrayElements(env, a1, NULL) : NULL;
+    jfloat *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttrib3fv((GLuint)a0, (const GLfloat *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseFloatArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseFloatArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib3fv__ILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib3fv"); return; }
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(3) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttrib3fv((GLuint)a0, (const GLfloat *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
@@ -1626,23 +1851,26 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib4f__IFFFF(JNIEnv
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib4f"); return; }
 
     glVertexAttrib4f((GLuint)a0, (GLfloat)a1, (GLfloat)a2, (GLfloat)a3, (GLfloat)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib4fv__I_3FI(JNIEnv *env, jclass cls, jint a0, jfloatArray a1, jint a2)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib4fv"); return; }
     if (arrayOutOfBounds(env, a1, a2, 4)) return;
-    jfloat *p1 = a1 ? (*env)->GetFloatArrayElements(env, a1, NULL) : NULL;
+    jfloat *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttrib4fv((GLuint)a0, (const GLfloat *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseFloatArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseFloatArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttrib4fv__ILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttrib4fv"); return; }
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(4) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttrib4fv((GLuint)a0, (const GLfloat *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
@@ -1651,323 +1879,348 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttribPointer__IIIZII(
     if (a0 < 0) { attribMinusOne(env, "glVertexAttribPointer"); return; }
 
     (attribIsInteger((GLuint)a0) ? glVertexAttribIPointer((GLuint)a0, (GLint)a1, signedTwin((GLenum)a2), (GLsizei)a4, (const void *)(intptr_t)a5) : glVertexAttribPointer((GLuint)a0, (GLint)a1, (GLenum)a2, (GLboolean)a3, (GLsizei)a4, (const void *)(intptr_t)a5));
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttribPointer__IIIZILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jboolean a3, jint a4, jobject a5)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttribPointer"); return; }
-    void *p5 = bufferDirect(env, a5, 0);
-    if ((*env)->ExceptionCheck(env)) return;
+    void *p5 = bufferDirect(env, a5);
+    if ((*env)->ExceptionCheck(env)) goto release;
     (attribIsInteger((GLuint)a0) ? glVertexAttribIPointer((GLuint)a0, (GLint)a1, signedTwin((GLenum)a2), (GLsizei)a4, (const void *)(uintptr_t)p5) : glVertexAttribPointer((GLuint)a0, (GLint)a1, (GLenum)a2, (GLboolean)a3, (GLsizei)a4, (const void *)(uintptr_t)p5));
-
+release: ;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES20_glViewport__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
 {
-
     glViewport((GLint)a0, (GLint)a1, (GLsizei)a2, (GLsizei)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glReadBuffer__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glReadBuffer((GLenum)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawRangeElements__IIIIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jobject a5)
 {
-    BufRef b5; void *p5 = bufferAcquire(env, a5, 0, &b5);
+    BufRef b5; void *p5 = bufferAcquire(env, a5, (jlong)(indexBytes(a3, (GLenum)a4)), &b5);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDrawRangeElements((GLenum)a0, (GLuint)a1, (GLuint)a2, (GLsizei)a3, (GLenum)a4, (const void *)(uintptr_t)p5);
+release:
     bufferRelease(env, &b5);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawRangeElements__IIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5)
 {
-
     glDrawRangeElements((GLenum)a0, (GLuint)a1, (GLuint)a2, (GLsizei)a3, (GLenum)a4, (const void *)(intptr_t)a5);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glTexImage3D__IIIIIIIIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jint a8, jobject a9)
 {
-    BufRef b9; void *p9 = bufferAcquire(env, a9, 0, &b9);
+    BufRef b9; void *p9 = bufferAcquire(env, a9, (jlong)(pixelBytes(0, a3, a4, a5, (GLenum)a7, (GLenum)a8)), &b9);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glTexImage3D((GLenum)a0, (GLint)a1, (GLint)a2, (GLsizei)a3, (GLsizei)a4, (GLsizei)a5, (GLint)a6, (GLenum)a7, (GLenum)a8, (const void *)(uintptr_t)p9);
+release:
     bufferRelease(env, &b9);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glTexImage3D__IIIIIIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jint a8, jint a9)
 {
-
     glTexImage3D((GLenum)a0, (GLint)a1, (GLint)a2, (GLsizei)a3, (GLsizei)a4, (GLsizei)a5, (GLint)a6, (GLenum)a7, (GLenum)a8, (const void *)(intptr_t)a9);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glTexSubImage3D__IIIIIIIIIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jint a8, jint a9, jobject a10)
 {
-    BufRef b10; void *p10 = bufferAcquire(env, a10, 0, &b10);
+    BufRef b10; void *p10 = bufferAcquire(env, a10, (jlong)(pixelBytes(0, a5, a6, a7, (GLenum)a8, (GLenum)a9)), &b10);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glTexSubImage3D((GLenum)a0, (GLint)a1, (GLint)a2, (GLint)a3, (GLint)a4, (GLsizei)a5, (GLsizei)a6, (GLsizei)a7, (GLenum)a8, (GLenum)a9, (const void *)(uintptr_t)p10);
+release:
     bufferRelease(env, &b10);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glTexSubImage3D__IIIIIIIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jint a8, jint a9, jint a10)
 {
-
     glTexSubImage3D((GLenum)a0, (GLint)a1, (GLint)a2, (GLint)a3, (GLint)a4, (GLsizei)a5, (GLsizei)a6, (GLsizei)a7, (GLenum)a8, (GLenum)a9, (const void *)(intptr_t)a10);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glCopyTexSubImage3D__IIIIIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jint a8)
 {
-
     glCopyTexSubImage3D((GLenum)a0, (GLint)a1, (GLint)a2, (GLint)a3, (GLint)a4, (GLint)a5, (GLint)a6, (GLsizei)a7, (GLsizei)a8);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glCompressedTexImage3D__IIIIIIIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jobject a8)
 {
-    BufRef b8; void *p8 = bufferAcquire(env, a8, 0, &b8);
+    BufRef b8; void *p8 = bufferAcquire(env, a8, (jlong)(a7), &b8);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glCompressedTexImage3D((GLenum)a0, (GLint)a1, (GLenum)a2, (GLsizei)a3, (GLsizei)a4, (GLsizei)a5, (GLint)a6, (GLsizei)a7, (const void *)(uintptr_t)p8);
+release:
     bufferRelease(env, &b8);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glCompressedTexImage3D__IIIIIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jint a8)
 {
-
     glCompressedTexImage3D((GLenum)a0, (GLint)a1, (GLenum)a2, (GLsizei)a3, (GLsizei)a4, (GLsizei)a5, (GLint)a6, (GLsizei)a7, (const void *)(intptr_t)a8);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glCompressedTexSubImage3D__IIIIIIIIIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jint a8, jint a9, jobject a10)
 {
-    BufRef b10; void *p10 = bufferAcquire(env, a10, 0, &b10);
+    BufRef b10; void *p10 = bufferAcquire(env, a10, (jlong)(a9), &b10);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glCompressedTexSubImage3D((GLenum)a0, (GLint)a1, (GLint)a2, (GLint)a3, (GLint)a4, (GLsizei)a5, (GLsizei)a6, (GLsizei)a7, (GLenum)a8, (GLsizei)a9, (const void *)(uintptr_t)p10);
+release:
     bufferRelease(env, &b10);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glCompressedTexSubImage3D__IIIIIIIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jint a8, jint a9, jint a10)
 {
-
     glCompressedTexSubImage3D((GLenum)a0, (GLint)a1, (GLint)a2, (GLint)a3, (GLint)a4, (GLsizei)a5, (GLsizei)a6, (GLsizei)a7, (GLenum)a8, (GLsizei)a9, (const void *)(intptr_t)a10);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenQueries__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenQueries((GLsizei)a0, (GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenQueries__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenQueries((GLsizei)a0, (GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteQueries__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteQueries((GLsizei)a0, (const GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteQueries__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteQueries((GLsizei)a0, (const GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES30_glIsQuery__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glIsQuery((GLuint)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsQuery((GLuint)a0);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBeginQuery__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glBeginQuery((GLenum)a0, (GLuint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glEndQuery__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glEndQuery((GLenum)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetQueryiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetQueryiv((GLenum)a0, (GLenum)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetQueryiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetQueryiv((GLenum)a0, (GLenum)a1, (GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetQueryObjectuiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetQueryObjectuiv((GLuint)a0, (GLenum)a1, (GLuint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetQueryObjectuiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetQueryObjectuiv((GLuint)a0, (GLenum)a1, (GLuint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES30_glUnmapBuffer__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glUnmapBuffer((GLenum)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glUnmapBuffer((GLenum)a0);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawBuffers__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDrawBuffers((GLsizei)a0, (const GLenum *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawBuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDrawBuffers((GLsizei)a0, (const GLenum *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix2x3fv__IIZ_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jfloatArray a3, jint a4)
 {
     if (arrayOutOfBounds(env, a3, a4, (jlong)a1 * 6)) return;
-    jfloat *p3 = a3 ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    jfloat *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix2x3fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)(p3 ? p3 + a4 : NULL));
-    if (a3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
+release:
+    if (p3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix2x3fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)((jlong)a1 * 6) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix2x3fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix3x2fv__IIZ_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jfloatArray a3, jint a4)
 {
     if (arrayOutOfBounds(env, a3, a4, (jlong)a1 * 6)) return;
-    jfloat *p3 = a3 ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    jfloat *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix3x2fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)(p3 ? p3 + a4 : NULL));
-    if (a3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
+release:
+    if (p3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix3x2fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)((jlong)a1 * 6) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix3x2fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix2x4fv__IIZ_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jfloatArray a3, jint a4)
 {
     if (arrayOutOfBounds(env, a3, a4, (jlong)a1 * 8)) return;
-    jfloat *p3 = a3 ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    jfloat *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix2x4fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)(p3 ? p3 + a4 : NULL));
-    if (a3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
+release:
+    if (p3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix2x4fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)((jlong)a1 * 8) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix2x4fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix4x2fv__IIZ_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jfloatArray a3, jint a4)
 {
     if (arrayOutOfBounds(env, a3, a4, (jlong)a1 * 8)) return;
-    jfloat *p3 = a3 ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    jfloat *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix4x2fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)(p3 ? p3 + a4 : NULL));
-    if (a3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
+release:
+    if (p3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix4x2fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)((jlong)a1 * 8) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix4x2fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix3x4fv__IIZ_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jfloatArray a3, jint a4)
 {
     if (arrayOutOfBounds(env, a3, a4, (jlong)a1 * 12)) return;
-    jfloat *p3 = a3 ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    jfloat *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix3x4fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)(p3 ? p3 + a4 : NULL));
-    if (a3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
+release:
+    if (p3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix3x4fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)((jlong)a1 * 12) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix3x4fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix4x3fv__IIZ_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jfloatArray a3, jint a4)
 {
     if (arrayOutOfBounds(env, a3, a4, (jlong)a1 * 12)) return;
-    jfloat *p3 = a3 ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    jfloat *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a3, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix4x3fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)(p3 ? p3 + a4 : NULL));
-    if (a3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
+release:
+    if (p3) (*env)->ReleaseFloatArrayElements(env, a3, p3, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformMatrix4x3fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jboolean a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)((jlong)a1 * 12) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniformMatrix4x3fv((GLint)a0, (GLsizei)a1, (GLboolean)a2, (const GLfloat *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBlitFramebuffer__IIIIIIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6, jint a7, jint a8, jint a9)
 {
-
     glBlitFramebuffer((GLint)a0, (GLint)a1, (GLint)a2, (GLint)a3, (GLint)a4, (GLint)a5, (GLint)a6, (GLint)a7, (GLbitfield)a8, (GLenum)a9);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glRenderbufferStorageMultisample__IIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4)
 {
-
     glRenderbufferStorageMultisample((GLenum)a0, (GLsizei)a1, (GLenum)a2, (GLsizei)a3, (GLsizei)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glFramebufferTextureLayer__IIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4)
 {
-
     glFramebufferTextureLayer((GLenum)a0, (GLenum)a1, (GLuint)a2, (GLint)a3, (GLint)a4);
-
 }
 
 JNIEXPORT jobject JNICALL Java_android_opengl_GLES30_glMapBufferRange__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
@@ -1978,97 +2231,96 @@ JNIEXPORT jobject JNICALL Java_android_opengl_GLES30_glMapBufferRange__IIII(JNIE
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glFlushMappedBufferRange__III(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2)
 {
-
     glFlushMappedBufferRange((GLenum)a0, (GLintptr)a1, (GLsizeiptr)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBindVertexArray__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glBindVertexArray((GLuint)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteVertexArrays__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteVertexArrays((GLsizei)a0, (const GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteVertexArrays__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteVertexArrays((GLsizei)a0, (const GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenVertexArrays__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenVertexArrays((GLsizei)a0, (GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenVertexArrays__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenVertexArrays((GLsizei)a0, (GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES30_glIsVertexArray__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glIsVertexArray((GLuint)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsVertexArray((GLuint)a0);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetIntegeri_v__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetIntegeri_v((GLenum)a0, (GLuint)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetIntegeri_v__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetIntegeri_v((GLenum)a0, (GLuint)a1, (GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBeginTransformFeedback__I(JNIEnv *env, jclass cls, jint a0)
 {
-
     glBeginTransformFeedback((GLenum)a0);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glEndTransformFeedback__(JNIEnv *env, jclass cls)
 {
-
     glEndTransformFeedback();
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBindBufferRange__IIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4)
 {
-
     glBindBufferRange((GLenum)a0, (GLuint)a1, (GLuint)a2, (GLintptr)a3, (GLsizeiptr)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBindBufferBase__III(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2)
 {
-
     glBindBufferBase((GLenum)a0, (GLuint)a1, (GLuint)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetTransformFeedbackVarying__III_3II_3II_3II_3BI(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jintArray a3, jint a4, jintArray a5, jint a6, jintArray a7, jint a8, jbyteArray a9, jint a10)
@@ -2077,35 +2329,28 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetTransformFeedbackVarying_
     if (arrayOutOfBounds(env, a5, a6, 1)) return;
     if (arrayOutOfBounds(env, a7, a8, 1)) return;
     if (arrayOutOfBounds(env, a9, a10, a2)) return;
-    jint *p3 = a3 ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
-    jint *p5 = a5 ? (*env)->GetIntArrayElements(env, a5, NULL) : NULL;
-    jint *p7 = a7 ? (*env)->GetIntArrayElements(env, a7, NULL) : NULL;
-    jbyte *p9 = a9 ? (*env)->GetByteArrayElements(env, a9, NULL) : NULL;
+    jint *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
+    jint *p5 = a5 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a5, NULL) : NULL;
+    jint *p7 = a7 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a7, NULL) : NULL;
+    jbyte *p9 = a9 && !(*env)->ExceptionCheck(env) ? (*env)->GetByteArrayElements(env, a9, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetTransformFeedbackVarying((GLuint)a0, (GLuint)a1, (GLsizei)a2, (GLsizei *)(uintptr_t)(p3 ? p3 + a4 : NULL), (GLsizei *)(uintptr_t)(p5 ? p5 + a6 : NULL), (GLenum *)(uintptr_t)(p7 ? p7 + a8 : NULL), (GLchar *)(uintptr_t)(p9 ? p9 + a10 : NULL));
-    if (a3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
-    if (a5) (*env)->ReleaseIntArrayElements(env, a5, p5, 0);
-    if (a7) (*env)->ReleaseIntArrayElements(env, a7, p7, 0);
-    if (a9) (*env)->ReleaseByteArrayElements(env, a9, p9, 0);
-}
-
-JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetTransformFeedbackVarying__IIILjava_nio_IntBuffer_2Ljava_nio_IntBuffer_2Ljava_nio_IntBuffer_2B(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jobject a3, jobject a4, jobject a5, jbyte a6)
-{
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
-    BufRef b4; void *p4 = bufferAcquire(env, a4, 4, &b4);
-    BufRef b5; void *p5 = bufferAcquire(env, a5, 4, &b5);
-    glGetTransformFeedbackVarying((GLuint)a0, (GLuint)a1, (GLsizei)a2, (GLsizei *)(uintptr_t)p3, (GLsizei *)(uintptr_t)p4, (GLenum *)(uintptr_t)p5, (GLchar *)(intptr_t)a6);
-    bufferRelease(env, &b3);
-    bufferRelease(env, &b4);
-    bufferRelease(env, &b5);
+release:
+    if (p3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
+    if (p5) (*env)->ReleaseIntArrayElements(env, a5, p5, 0);
+    if (p7) (*env)->ReleaseIntArrayElements(env, a7, p7, 0);
+    if (p9) (*env)->ReleaseByteArrayElements(env, a9, p9, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetTransformFeedbackVarying__IIILjava_nio_IntBuffer_2Ljava_nio_IntBuffer_2Ljava_nio_IntBuffer_2Ljava_nio_ByteBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jobject a3, jobject a4, jobject a5, jobject a6)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
-    BufRef b4; void *p4 = bufferAcquire(env, a4, 4, &b4);
-    BufRef b5; void *p5 = bufferAcquire(env, a5, 4, &b5);
-    BufRef b6; void *p6 = bufferAcquire(env, a6, 1, &b6);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)(1) * 4, &b3);
+    BufRef b4; void *p4 = bufferAcquire(env, a4, (jlong)(1) * 4, &b4);
+    BufRef b5; void *p5 = bufferAcquire(env, a5, (jlong)(1) * 4, &b5);
+    BufRef b6; void *p6 = bufferAcquire(env, a6, (jlong)(a2) * 1, &b6);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetTransformFeedbackVarying((GLuint)a0, (GLuint)a1, (GLsizei)a2, (GLsizei *)(uintptr_t)p3, (GLsizei *)(uintptr_t)p4, (GLenum *)(uintptr_t)p5, (GLchar *)(uintptr_t)p6);
+release:
     bufferRelease(env, &b3);
     bufferRelease(env, &b4);
     bufferRelease(env, &b5);
@@ -2115,10 +2360,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetTransformFeedbackVarying_
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribIPointer__IIIILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jobject a4)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttribIPointer"); return; }
-    void *p4 = bufferDirect(env, a4, 0);
-    if ((*env)->ExceptionCheck(env)) return;
+    void *p4 = bufferDirect(env, a4);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttribIPointer((GLuint)a0, (GLint)a1, (GLenum)a2, (GLsizei)a3, (const void *)(uintptr_t)p4);
-
+release: ;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribIPointer__IIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4)
@@ -2126,36 +2371,43 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribIPointer__IIIII(
     if (a0 < 0) { attribMinusOne(env, "glVertexAttribIPointer"); return; }
 
     glVertexAttribIPointer((GLuint)a0, (GLint)a1, (GLenum)a2, (GLsizei)a3, (const void *)(intptr_t)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetVertexAttribIiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (a1 == GL_CURRENT_VERTEX_ATTRIB ? 4 : 1))) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetVertexAttribIiv((GLuint)a0, (GLenum)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetVertexAttribIiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((a1 == GL_CURRENT_VERTEX_ATTRIB ? 4 : 1)) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetVertexAttribIiv((GLuint)a0, (GLenum)a1, (GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetVertexAttribIuiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (a1 == GL_CURRENT_VERTEX_ATTRIB ? 4 : 1))) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetVertexAttribIuiv((GLuint)a0, (GLenum)a1, (GLuint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetVertexAttribIuiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((a1 == GL_CURRENT_VERTEX_ATTRIB ? 4 : 1)) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetVertexAttribIuiv((GLuint)a0, (GLenum)a1, (GLuint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
@@ -2164,7 +2416,6 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribI4i__IIIII(JNIEn
     if (a0 < 0) { attribMinusOne(env, "glVertexAttribI4i"); return; }
 
     glVertexAttribI4i((GLuint)a0, (GLint)a1, (GLint)a2, (GLint)a3, (GLint)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribI4ui__IIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4)
@@ -2172,23 +2423,26 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribI4ui__IIIII(JNIE
     if (a0 < 0) { attribMinusOne(env, "glVertexAttribI4ui"); return; }
 
     glVertexAttribI4ui((GLuint)a0, (GLuint)a1, (GLuint)a2, (GLuint)a3, (GLuint)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribI4iv__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttribI4iv"); return; }
     if (arrayOutOfBounds(env, a1, a2, 4)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttribI4iv((GLuint)a0, (const GLint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribI4iv__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttribI4iv"); return; }
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(4) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttribI4iv((GLuint)a0, (const GLint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
@@ -2196,180 +2450,209 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribI4uiv__I_3II(JNI
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttribI4uiv"); return; }
     if (arrayOutOfBounds(env, a1, a2, 4)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttribI4uiv((GLuint)a0, (const GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribI4uiv__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
     if (a0 < 0) { attribMinusOne(env, "glVertexAttribI4uiv"); return; }
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(4) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glVertexAttribI4uiv((GLuint)a0, (const GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetUniformuiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
-    if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if (arrayOutOfBounds(env, a2, a3, uniformNeededCount((GLuint)a0, a1))) return;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetUniformuiv((GLuint)a0, (GLint)a1, (GLuint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetUniformuiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(uniformNeededCount((GLuint)a0, a1)) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetUniformuiv((GLuint)a0, (GLint)a1, (GLuint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT jint JNICALL Java_android_opengl_GLES30_glGetFragDataLocation__ILjava_lang_String_2(JNIEnv *env, jclass cls, jint a0, jstring a1)
 {
-    const char *p1 = a1 ? (*env)->GetStringUTFChars(env, a1, NULL) : NULL;
-    jint r = (jint)glGetFragDataLocation((GLuint)a0, (const GLchar *)(uintptr_t)p1);
-    if (a1) (*env)->ReleaseStringUTFChars(env, a1, p1);
+    jint r = 0;
+    const char *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetStringUTFChars(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
+    r = (jint)glGetFragDataLocation((GLuint)a0, (const GLchar *)(uintptr_t)p1);
+release:
+    if (p1) (*env)->ReleaseStringUTFChars(env, a1, p1);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform1ui__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     (uniformIsUnsigned((GLint)a0) ? glUniform1ui((GLint)a0, (GLuint)a1) : glUniform1i((GLint)a0, (GLint)a1));
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform2ui__III(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2)
 {
-
     glUniform2ui((GLint)a0, (GLuint)a1, (GLuint)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform3ui__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
 {
-
     glUniform3ui((GLint)a0, (GLuint)a1, (GLuint)a2, (GLuint)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform4ui__IIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4)
 {
-
     glUniform4ui((GLint)a0, (GLuint)a1, (GLuint)a2, (GLuint)a3, (GLuint)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform1uiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform1uiv((GLint)a0, (GLsizei)a1, (const GLuint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform1uiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform1uiv((GLint)a0, (GLsizei)a1, (const GLuint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform2uiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 2)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform2uiv((GLint)a0, (GLsizei)a1, (const GLuint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform2uiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 2) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform2uiv((GLint)a0, (GLsizei)a1, (const GLuint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform3uiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 3)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform3uiv((GLint)a0, (GLsizei)a1, (const GLuint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform3uiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 3) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform3uiv((GLint)a0, (GLsizei)a1, (const GLuint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform4uiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (jlong)a1 * 4)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform4uiv((GLint)a0, (GLsizei)a1, (const GLuint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniform4uiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((jlong)a1 * 4) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glUniform4uiv((GLint)a0, (GLsizei)a1, (const GLuint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (a0 == GL_COLOR ? 4 : 1))) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glClearBufferiv((GLenum)a0, (GLint)a1, (const GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((a0 == GL_COLOR ? 4 : 1)) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glClearBufferiv((GLenum)a0, (GLint)a1, (const GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferuiv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (a0 == GL_COLOR ? 4 : 1))) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glClearBufferuiv((GLenum)a0, (GLint)a1, (const GLuint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferuiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((a0 == GL_COLOR ? 4 : 1)) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glClearBufferuiv((GLenum)a0, (GLint)a1, (const GLuint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferfv__II_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloatArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, (a0 == GL_COLOR ? 4 : 1))) return;
-    jfloat *p2 = a2 ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    jfloat *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glClearBufferfv((GLenum)a0, (GLint)a1, (const GLfloat *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferfv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)((a0 == GL_COLOR ? 4 : 1)) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glClearBufferfv((GLenum)a0, (GLint)a1, (const GLfloat *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferfi__IIFI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloat a2, jint a3)
 {
-
     glClearBufferfi((GLenum)a0, (GLint)a1, (GLfloat)a2, (GLint)a3);
-
 }
 
 JNIEXPORT jobject JNICALL Java_android_opengl_GLES30_glGetStringi__II(JNIEnv *env, jclass cls, jint a0, jint a1)
@@ -2380,51 +2663,60 @@ JNIEXPORT jobject JNICALL Java_android_opengl_GLES30_glGetStringi__II(JNIEnv *en
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glCopyBufferSubData__IIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4)
 {
-
     glCopyBufferSubData((GLenum)a0, (GLenum)a1, (GLintptr)a2, (GLintptr)a3, (GLsizeiptr)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetActiveUniformsiv__II_3III_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3, jint a4, jintArray a5, jint a6)
 {
     if (arrayOutOfBounds(env, a2, a3, a1)) return;
     if (arrayOutOfBounds(env, a5, a6, a1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
-    jint *p5 = a5 ? (*env)->GetIntArrayElements(env, a5, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p5 = a5 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a5, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetActiveUniformsiv((GLuint)a0, (GLsizei)a1, (const GLuint *)(uintptr_t)(p2 ? p2 + a3 : NULL), (GLenum)a4, (GLint *)(uintptr_t)(p5 ? p5 + a6 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
-    if (a5) (*env)->ReleaseIntArrayElements(env, a5, p5, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+    if (p5) (*env)->ReleaseIntArrayElements(env, a5, p5, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetActiveUniformsiv__IILjava_nio_IntBuffer_2ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2, jint a3, jobject a4)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
-    BufRef b4; void *p4 = bufferAcquire(env, a4, 4, &b4);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(a1) * 4, &b2);
+    BufRef b4; void *p4 = bufferAcquire(env, a4, (jlong)(a1) * 4, &b4);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetActiveUniformsiv((GLuint)a0, (GLsizei)a1, (const GLuint *)(uintptr_t)p2, (GLenum)a3, (GLint *)(uintptr_t)p4);
+release:
     bufferRelease(env, &b2);
     bufferRelease(env, &b4);
 }
 
 JNIEXPORT jint JNICALL Java_android_opengl_GLES30_glGetUniformBlockIndex__ILjava_lang_String_2(JNIEnv *env, jclass cls, jint a0, jstring a1)
 {
-    const char *p1 = a1 ? (*env)->GetStringUTFChars(env, a1, NULL) : NULL;
-    jint r = (jint)glGetUniformBlockIndex((GLuint)a0, (const GLchar *)(uintptr_t)p1);
-    if (a1) (*env)->ReleaseStringUTFChars(env, a1, p1);
+    jint r = 0;
+    const char *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetStringUTFChars(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
+    r = (jint)glGetUniformBlockIndex((GLuint)a0, (const GLchar *)(uintptr_t)p1);
+release:
+    if (p1) (*env)->ReleaseStringUTFChars(env, a1, p1);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetActiveUniformBlockiv__III_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jintArray a3, jint a4)
 {
-    if (arrayOutOfBounds(env, a3, a4, 1)) return;
-    jint *p3 = a3 ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
+    if (arrayOutOfBounds(env, a3, a4, uniformBlockNeededCount((GLuint)a0, (GLuint)a1, (GLenum)a2))) return;
+    jint *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetActiveUniformBlockiv((GLuint)a0, (GLuint)a1, (GLenum)a2, (GLint *)(uintptr_t)(p3 ? p3 + a4 : NULL));
-    if (a3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
+release:
+    if (p3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetActiveUniformBlockiv__IIILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jobject a3)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)(uniformBlockNeededCount((GLuint)a0, (GLuint)a1, (GLenum)a2)) * 4, &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetActiveUniformBlockiv((GLuint)a0, (GLuint)a1, (GLenum)a2, (GLint *)(uintptr_t)p3);
+release:
     bufferRelease(env, &b3);
 }
 
@@ -2432,91 +2724,86 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetActiveUniformBlockName__I
 {
     if (arrayOutOfBounds(env, a3, a4, 1)) return;
     if (arrayOutOfBounds(env, a5, a6, a2)) return;
-    jint *p3 = a3 ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
-    jbyte *p5 = a5 ? (*env)->GetByteArrayElements(env, a5, NULL) : NULL;
+    jint *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
+    jbyte *p5 = a5 && !(*env)->ExceptionCheck(env) ? (*env)->GetByteArrayElements(env, a5, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetActiveUniformBlockName((GLuint)a0, (GLuint)a1, (GLsizei)a2, (GLsizei *)(uintptr_t)(p3 ? p3 + a4 : NULL), (GLchar *)(uintptr_t)(p5 ? p5 + a6 : NULL));
-    if (a3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
-    if (a5) (*env)->ReleaseByteArrayElements(env, a5, p5, 0);
+release:
+    if (p3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
+    if (p5) (*env)->ReleaseByteArrayElements(env, a5, p5, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformBlockBinding__III(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2)
 {
-
     glUniformBlockBinding((GLuint)a0, (GLuint)a1, (GLuint)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawArraysInstanced__IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3)
 {
-
     glDrawArraysInstanced((GLenum)a0, (GLint)a1, (GLsizei)a2, (GLsizei)a3);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawElementsInstanced__IIILjava_nio_Buffer_2I(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jobject a3, jint a4)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 0, &b3);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)(indexBytes(a1, (GLenum)a2)), &b3);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDrawElementsInstanced((GLenum)a0, (GLsizei)a1, (GLenum)a2, (const void *)(uintptr_t)p3, (GLsizei)a4);
+release:
     bufferRelease(env, &b3);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawElementsInstanced__IIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4)
 {
-
     glDrawElementsInstanced((GLenum)a0, (GLsizei)a1, (GLenum)a2, (const void *)(intptr_t)a3, (GLsizei)a4);
-
 }
 
 JNIEXPORT jlong JNICALL Java_android_opengl_GLES30_glFenceSync__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
-    jlong r = (jlong)glFenceSync((GLenum)a0, (GLbitfield)a1);
-
+    jlong r = 0;
+    r = (jlong)glFenceSync((GLenum)a0, (GLbitfield)a1);
     return r;
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES30_glIsSync__J(JNIEnv *env, jclass cls, jlong a0)
 {
-
-    jboolean r = (jboolean)glIsSync((GLsync)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsSync((GLsync)a0);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteSync__J(JNIEnv *env, jclass cls, jlong a0)
 {
-
     glDeleteSync((GLsync)a0);
-
 }
 
 JNIEXPORT jint JNICALL Java_android_opengl_GLES30_glClientWaitSync__JIJ(JNIEnv *env, jclass cls, jlong a0, jint a1, jlong a2)
 {
-
-    jint r = (jint)glClientWaitSync((GLsync)a0, (GLbitfield)a1, (GLuint64)a2);
-
+    jint r = 0;
+    r = (jint)glClientWaitSync((GLsync)a0, (GLbitfield)a1, (GLuint64)a2);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glWaitSync__JIJ(JNIEnv *env, jclass cls, jlong a0, jint a1, jlong a2)
 {
-
     glWaitSync((GLsync)a0, (GLbitfield)a1, (GLuint64)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetInteger64v__I_3JI(JNIEnv *env, jclass cls, jint a0, jlongArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, getNeededCount((GLenum)a0))) return;
-    jlong *p1 = a1 ? (*env)->GetLongArrayElements(env, a1, NULL) : NULL;
+    jlong *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetLongArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetInteger64v((GLenum)a0, (GLint64 *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseLongArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseLongArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetInteger64v__ILjava_nio_LongBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 8, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(getNeededCount((GLenum)a0)) * 8, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetInteger64v((GLenum)a0, (GLint64 *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
@@ -2524,18 +2811,22 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetSynciv__JII_3II_3II(JNIEn
 {
     if (arrayOutOfBounds(env, a3, a4, 1)) return;
     if (arrayOutOfBounds(env, a5, a6, a2)) return;
-    jint *p3 = a3 ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
-    jint *p5 = a5 ? (*env)->GetIntArrayElements(env, a5, NULL) : NULL;
+    jint *p3 = a3 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a3, NULL) : NULL;
+    jint *p5 = a5 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a5, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetSynciv((GLsync)a0, (GLenum)a1, (GLsizei)a2, (GLsizei *)(uintptr_t)(p3 ? p3 + a4 : NULL), (GLint *)(uintptr_t)(p5 ? p5 + a6 : NULL));
-    if (a3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
-    if (a5) (*env)->ReleaseIntArrayElements(env, a5, p5, 0);
+release:
+    if (p3) (*env)->ReleaseIntArrayElements(env, a3, p3, 0);
+    if (p5) (*env)->ReleaseIntArrayElements(env, a5, p5, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetSynciv__JIILjava_nio_IntBuffer_2Ljava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jlong a0, jint a1, jint a2, jobject a3, jobject a4)
 {
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
-    BufRef b4; void *p4 = bufferAcquire(env, a4, 4, &b4);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)(1) * 4, &b3);
+    BufRef b4; void *p4 = bufferAcquire(env, a4, (jlong)(a2) * 4, &b4);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetSynciv((GLsync)a0, (GLenum)a1, (GLsizei)a2, (GLsizei *)(uintptr_t)p3, (GLint *)(uintptr_t)p4);
+release:
     bufferRelease(env, &b3);
     bufferRelease(env, &b4);
 }
@@ -2543,149 +2834,174 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetSynciv__JIILjava_nio_IntB
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetInteger64i_v__II_3JI(JNIEnv *env, jclass cls, jint a0, jint a1, jlongArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jlong *p2 = a2 ? (*env)->GetLongArrayElements(env, a2, NULL) : NULL;
+    jlong *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetLongArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetInteger64i_v((GLenum)a0, (GLuint)a1, (GLint64 *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseLongArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseLongArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetInteger64i_v__IILjava_nio_LongBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 8, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 8, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetInteger64i_v((GLenum)a0, (GLuint)a1, (GLint64 *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetBufferParameteri64v__II_3JI(JNIEnv *env, jclass cls, jint a0, jint a1, jlongArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jlong *p2 = a2 ? (*env)->GetLongArrayElements(env, a2, NULL) : NULL;
+    jlong *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetLongArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetBufferParameteri64v((GLenum)a0, (GLenum)a1, (GLint64 *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseLongArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseLongArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetBufferParameteri64v__IILjava_nio_LongBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 8, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 8, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetBufferParameteri64v((GLenum)a0, (GLenum)a1, (GLint64 *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenSamplers__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenSamplers((GLsizei)a0, (GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenSamplers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenSamplers((GLsizei)a0, (GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteSamplers__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteSamplers((GLsizei)a0, (const GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteSamplers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteSamplers((GLsizei)a0, (const GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES30_glIsSampler__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glIsSampler((GLuint)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsSampler((GLuint)a0);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBindSampler__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glBindSampler((GLuint)a0, (GLuint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glSamplerParameteri__III(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2)
 {
-
     glSamplerParameteri((GLuint)a0, (GLenum)a1, (GLint)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glSamplerParameteriv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glSamplerParameteriv((GLuint)a0, (GLenum)a1, (const GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glSamplerParameteriv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glSamplerParameteriv((GLuint)a0, (GLenum)a1, (const GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glSamplerParameterf__IIF(JNIEnv *env, jclass cls, jint a0, jint a1, jfloat a2)
 {
-
     glSamplerParameterf((GLuint)a0, (GLenum)a1, (GLfloat)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glSamplerParameterfv__II_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloatArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jfloat *p2 = a2 ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    jfloat *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glSamplerParameterfv((GLuint)a0, (GLenum)a1, (const GLfloat *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glSamplerParameterfv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glSamplerParameterfv((GLuint)a0, (GLenum)a1, (const GLfloat *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetSamplerParameteriv__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetSamplerParameteriv((GLuint)a0, (GLenum)a1, (GLint *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetSamplerParameteriv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetSamplerParameteriv((GLuint)a0, (GLenum)a1, (GLint *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetSamplerParameterfv__II_3FI(JNIEnv *env, jclass cls, jint a0, jint a1, jfloatArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
-    jfloat *p2 = a2 ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    jfloat *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetFloatArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetSamplerParameterfv((GLuint)a0, (GLenum)a1, (GLfloat *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseFloatArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetSamplerParameterfv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetSamplerParameterfv((GLuint)a0, (GLenum)a1, (GLfloat *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
@@ -2694,87 +3010,91 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribDivisor__II(JNIE
     if (a0 < 0) { attribMinusOne(env, "glVertexAttribDivisor"); return; }
 
     glVertexAttribDivisor((GLuint)a0, (GLuint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBindTransformFeedback__II(JNIEnv *env, jclass cls, jint a0, jint a1)
 {
-
     glBindTransformFeedback((GLenum)a0, (GLuint)a1);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteTransformFeedbacks__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteTransformFeedbacks((GLsizei)a0, (const GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteTransformFeedbacks__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glDeleteTransformFeedbacks((GLsizei)a0, (const GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenTransformFeedbacks__I_3II(JNIEnv *env, jclass cls, jint a0, jintArray a1, jint a2)
 {
     if (arrayOutOfBounds(env, a1, a2, a0)) return;
-    jint *p1 = a1 ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    jint *p1 = a1 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a1, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenTransformFeedbacks((GLsizei)a0, (GLuint *)(uintptr_t)(p1 ? p1 + a2 : NULL));
-    if (a1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
+release:
+    if (p1) (*env)->ReleaseIntArrayElements(env, a1, p1, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenTransformFeedbacks__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jobject a1)
 {
-    BufRef b1; void *p1 = bufferAcquire(env, a1, 4, &b1);
+    BufRef b1; void *p1 = bufferAcquire(env, a1, (jlong)(a0) * 4, &b1);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGenTransformFeedbacks((GLsizei)a0, (GLuint *)(uintptr_t)p1);
+release:
     bufferRelease(env, &b1);
 }
 
 JNIEXPORT jboolean JNICALL Java_android_opengl_GLES30_glIsTransformFeedback__I(JNIEnv *env, jclass cls, jint a0)
 {
-
-    jboolean r = (jboolean)glIsTransformFeedback((GLuint)a0);
-
+    jboolean r = 0;
+    r = (jboolean)glIsTransformFeedback((GLuint)a0);
     return r;
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glPauseTransformFeedback__(JNIEnv *env, jclass cls)
 {
-
     glPauseTransformFeedback();
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glResumeTransformFeedback__(JNIEnv *env, jclass cls)
 {
-
     glResumeTransformFeedback();
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetProgramBinary__II_3II_3IILjava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3, jintArray a4, jint a5, jobject a6)
 {
     if (arrayOutOfBounds(env, a2, a3, 1)) return;
     if (arrayOutOfBounds(env, a4, a5, 1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
-    jint *p4 = a4 ? (*env)->GetIntArrayElements(env, a4, NULL) : NULL;
-    BufRef b6; void *p6 = bufferAcquire(env, a6, 0, &b6);
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p4 = a4 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a4, NULL) : NULL;
+    BufRef b6; void *p6 = bufferAcquire(env, a6, (jlong)(a1), &b6);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetProgramBinary((GLuint)a0, (GLsizei)a1, (GLsizei *)(uintptr_t)(p2 ? p2 + a3 : NULL), (GLenum *)(uintptr_t)(p4 ? p4 + a5 : NULL), (void *)(uintptr_t)p6);
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
-    if (a4) (*env)->ReleaseIntArrayElements(env, a4, p4, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+    if (p4) (*env)->ReleaseIntArrayElements(env, a4, p4, 0);
     bufferRelease(env, &b6);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetProgramBinary__IILjava_nio_IntBuffer_2Ljava_nio_IntBuffer_2Ljava_nio_Buffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2, jobject a3, jobject a4)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
-    BufRef b3; void *p3 = bufferAcquire(env, a3, 4, &b3);
-    BufRef b4; void *p4 = bufferAcquire(env, a4, 0, &b4);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(1) * 4, &b2);
+    BufRef b3; void *p3 = bufferAcquire(env, a3, (jlong)(1) * 4, &b3);
+    BufRef b4; void *p4 = bufferAcquire(env, a4, (jlong)(a1), &b4);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetProgramBinary((GLuint)a0, (GLsizei)a1, (GLsizei *)(uintptr_t)p2, (GLenum *)(uintptr_t)p3, (void *)(uintptr_t)p4);
+release:
     bufferRelease(env, &b2);
     bufferRelease(env, &b3);
     bufferRelease(env, &b4);
@@ -2782,80 +3102,86 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetProgramBinary__IILjava_ni
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glProgramBinary__IILjava_nio_Buffer_2I(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2, jint a3)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 0, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(a3), &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glProgramBinary((GLuint)a0, (GLenum)a1, (const void *)(uintptr_t)p2, (GLsizei)a3);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glProgramParameteri__III(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2)
 {
-
     glProgramParameteri((GLuint)a0, (GLenum)a1, (GLint)a2);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glInvalidateFramebuffer__II_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3)
 {
     if (arrayOutOfBounds(env, a2, a3, a1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glInvalidateFramebuffer((GLenum)a0, (GLsizei)a1, (const GLenum *)(uintptr_t)(p2 ? p2 + a3 : NULL));
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glInvalidateFramebuffer__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(a1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glInvalidateFramebuffer((GLenum)a0, (GLsizei)a1, (const GLenum *)(uintptr_t)p2);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glInvalidateSubFramebuffer__II_3IIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jintArray a2, jint a3, jint a4, jint a5, jint a6, jint a7)
 {
     if (arrayOutOfBounds(env, a2, a3, a1)) return;
-    jint *p2 = a2 ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    jint *p2 = a2 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a2, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glInvalidateSubFramebuffer((GLenum)a0, (GLsizei)a1, (const GLenum *)(uintptr_t)(p2 ? p2 + a3 : NULL), (GLint)a4, (GLint)a5, (GLsizei)a6, (GLsizei)a7);
-    if (a2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
+release:
+    if (p2) (*env)->ReleaseIntArrayElements(env, a2, p2, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glInvalidateSubFramebuffer__IILjava_nio_IntBuffer_2IIII(JNIEnv *env, jclass cls, jint a0, jint a1, jobject a2, jint a3, jint a4, jint a5, jint a6)
 {
-    BufRef b2; void *p2 = bufferAcquire(env, a2, 4, &b2);
+    BufRef b2; void *p2 = bufferAcquire(env, a2, (jlong)(a1) * 4, &b2);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glInvalidateSubFramebuffer((GLenum)a0, (GLsizei)a1, (const GLenum *)(uintptr_t)p2, (GLint)a3, (GLint)a4, (GLsizei)a5, (GLsizei)a6);
+release:
     bufferRelease(env, &b2);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glTexStorage2D__IIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4)
 {
-
     glTexStorage2D((GLenum)a0, (GLsizei)a1, (GLenum)a2, (GLsizei)a3, (GLsizei)a4);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glTexStorage3D__IIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5)
 {
-
     glTexStorage3D((GLenum)a0, (GLsizei)a1, (GLenum)a2, (GLsizei)a3, (GLsizei)a4, (GLsizei)a5);
-
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetInternalformativ__IIII_3II(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jintArray a4, jint a5)
 {
     if (arrayOutOfBounds(env, a4, a5, a3)) return;
-    jint *p4 = a4 ? (*env)->GetIntArrayElements(env, a4, NULL) : NULL;
+    jint *p4 = a4 && !(*env)->ExceptionCheck(env) ? (*env)->GetIntArrayElements(env, a4, NULL) : NULL;
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetInternalformativ((GLenum)a0, (GLenum)a1, (GLenum)a2, (GLsizei)a3, (GLint *)(uintptr_t)(p4 ? p4 + a5 : NULL));
-    if (a4) (*env)->ReleaseIntArrayElements(env, a4, p4, 0);
+release:
+    if (p4) (*env)->ReleaseIntArrayElements(env, a4, p4, 0);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetInternalformativ__IIIILjava_nio_IntBuffer_2(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jobject a4)
 {
-    BufRef b4; void *p4 = bufferAcquire(env, a4, 4, &b4);
+    BufRef b4; void *p4 = bufferAcquire(env, a4, (jlong)(a3) * 4, &b4);
+    if ((*env)->ExceptionCheck(env)) goto release;
     glGetInternalformativ((GLenum)a0, (GLenum)a1, (GLenum)a2, (GLsizei)a3, (GLint *)(uintptr_t)p4);
+release:
     bufferRelease(env, &b4);
 }
 
 JNIEXPORT void JNICALL Java_android_opengl_GLES30_glReadPixels__IIIIIII(JNIEnv *env, jclass cls, jint a0, jint a1, jint a2, jint a3, jint a4, jint a5, jint a6)
 {
-
     glReadPixels((GLint)a0, (GLint)a1, (GLsizei)a2, (GLsizei)a3, (GLenum)a4, (GLenum)a5, (void *)(intptr_t)a6);
-
 }

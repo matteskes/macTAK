@@ -601,6 +601,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   token only, and every other action is pinned to its tag's commit.
 - `.c-review-results/`, the output of the c-review C/C++ security audit
   (issues #351, #352), is ignored by git.
+- The GLES shim checks every Buffer argument as Android does (#351):
+  `IllegalArgumentException` ("remaining() < needed") when a Buffer has
+  less room from its position than the call reads or writes, so GL can
+  no longer read or write past it. Image sizes follow the pixel store
+  rules; index sizes follow the index type. A call whose argument throws
+  no longer reaches GL. Also fixed: the String forms of
+  `glGetActiveAttrib`/`glGetActiveUniform` check their `size`/`type`
+  arrays (a null one crashed the JVM), `glGetUniform*v` make room for the
+  uniform's whole value, `CharBuffer`/`DoubleBuffer` backing arrays are
+  read with their own JNI type, and `glGetTransformFeedbackVarying`'s
+  byte overload throws `UnsupportedOperationException`. Gate:
+  `render/test/gles-shim.sh`, 20 new checks (dev/g2/NOTES.md, "The GLES
+  shim checks Buffer arguments").
 
 ## [0.4.0] - 2026-11-26 — G3: the core client, and G2's gate closed
 

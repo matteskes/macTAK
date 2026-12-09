@@ -2435,3 +2435,97 @@ sqlite-exception: PASS
 The `[TAKEngineJNI]: ... SpatiaLiteDB::prepareStatement: Error (SQL logic
 error)` lines the engine logs beside each are the native failure the
 cause now carries.
+
+## The GLES shim checks Buffer arguments (2026-12-09, branch `g2/gles-buffer-bounds`, issue #351)
+
+Found by a c-review security audit of `dev/g2/jni-extra`: #133 gave the
+(array, offset) overloads Android's bounds check, but the Buffer
+overloads had none. `bufferAcquire` read a Buffer's `position` and never
+its `remaining()`, so a Buffer shorter than the call needs let GL read or
+write past it: past a direct buffer's allocation, or past the pinned copy
+of a backing array. Android throws `IllegalArgumentException`
+("remaining() < needed") there.
+
+`gen-gles-shim.py` now gives `bufferAcquire` the bytes the call needs
+and checks them against `remaining()` times the element size before
+anything is pinned. All 114 Buffer arguments in the generated shim get a
+sized check:
+
+- A typed Buffer (`IntBuffer`, `FloatBuffer`, …) needs the same element
+  count as the array overload's `NEEDED` entry, at least 1. `NEEDED` is
+  keyed by the (array, offset) overload's parameter numbering, where a
+  Buffer counts as two slots, so one entry serves both overloads.
+- A plain `java.nio.Buffer` needs a byte count from the new table
+  `NEEDED_BYTES`: the size argument for `glBufferData`,
+  `glBufferSubData`, the compressed-texture calls, `glProgramBinary`,
+  `glGetProgramBinary` and `glShaderBinary`; the image size for
+  `glReadPixels`, `glTex{Sub,}Image{2,3}D`; count × index size for the
+  `glDraw*Elements*` calls. The generator fails if an entry lands on no
+  Buffer parameter.
+- Image sizes follow the pixel store rules: rows padded to the pack or
+  unpack alignment, and on ES 3 the row length, skips and image height.
+  Bound to a pixel buffer (PBO) or element buffer, the pointer is an
+  offset into GL's buffer, so there is nothing to check; neither is
+  there for a format/type pair the shim doesn't know.
+- `glGetUniform{f,i,ui}v` size the value from the uniform's type, read
+  with `glGetActiveUniform`. Before, they made room for 1 value, and a
+  `uvec4` writes 4. `glGetActiveUniformBlockiv` with
+  `GL_UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES` needs one value per active
+  uniform in the block.
+
+The related findings in the issue:
+
+- A wrapper whose argument throws no longer calls GL. Every pin is
+  skipped once an exception is pending, and the GL call is skipped with
+  `goto release`, which releases only what was pinned.
+- `glGetActiveAttrib`/`glGetActiveUniform` (String form) check their
+  `size` and `type` arrays: null throws ("size == null", "type == null"),
+  out of bounds throws as #133's checks do, and a failed `calloc` throws
+  `OutOfMemoryError`.
+- `CharBuffer` and `DoubleBuffer` backing arrays are pinned with their
+  own JNI calls; before, any Buffer that wasn't Byte/Short/Int/Float was
+  read with `GetLongArrayElements`. The element kinds are an enum now.
+- The offset math (`arrayOffset + position`) is done in `size_t`, not
+  `jint`.
+- `glGetTransformFeedbackVarying`'s `byte` overload, which passed the
+  byte as a pointer, throws `UnsupportedOperationException`, as
+  Android's (deprecated) overload does.
+
+`bufferDirect` (`glVertexAttribPointer`, `glVertexAttribIPointer`) stays
+without a size check: GL reads through that pointer at draw time, so how
+much it needs isn't known when the call is made.
+
+**Gate:** `render/test/gles-shim.sh` (`GlesShimSelfTest`, in
+`make test-render` and its own step in CI's render job) gains 20 checks.
+Each out-of-bounds case uses a direct buffer larger than its limit, so an
+unchecked shim reads or writes the slack instead of past the allocation.
+Against the bug (`libtakenginejni` and `GLES30.java` from `main`):
+
+```text
+FAIL: glUniform4fv rejects a FloatBuffer with 3 floats remaining for count 1
+FAIL: glDeleteBuffers rejects an IntBuffer with 1 name remaining for n = 2
+FAIL: glVertexAttrib4fv counts from the position: 3 floats left of 8 is too few
+FAIL: glBufferData rejects 8 bytes remaining for size 16
+FAIL: glBufferData with a Buffer GL can't reach throws and skips the GL call (size stays 4)
+FAIL: glBufferData counts a CharBuffer in bytes: 1 char is too few for size 4
+...
+FAIL: glDrawElements rejects 5 indices remaining for count 6
+FAIL: glReadPixels rejects 15 bytes for 2x2 RGBA (needs 16)
+FAIL: glTexImage2D 1x2 RGB rejects 6 bytes (rows pad to the 4-byte unpack alignment: needs 7)
+FAIL: glGetUniformuiv rejects 1 int remaining for a uvec4 (sized from the uniform's type)
+FAIL: glGetActiveUniform (String form) rejects a size offset past the array
+FAIL: glGetTransformFeedbackVarying's byte overload throws UnsupportedOperationException
+#  SIGSEGV (0xb) at pc=0x000000010aa3b62c, pid=30112, tid=8963
+```
+
+The last case, a null `size` array to `glGetActiveAttrib`, runs last
+because the old shim dereferences NULL there and kills the JVM
+(`C  [libtakenginejni.dylib+0x9fb24]  Java_android_opengl_GLES20_glGetActiveAttrib__II_3II_3II+0x7c`).
+With the fix, all 33 checks pass:
+
+```text
+PASS: glGetTransformFeedbackVarying's byte overload throws UnsupportedOperationException
+PASS: glGetActiveAttrib (String form) rejects a null size array
+PASS: no GL error raised
+gles-shim-canary: PASS
+```
