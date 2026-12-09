@@ -386,6 +386,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Terrain hit tests and the terrain mesh's height lookups could stay one
+  terrain update behind (#340). After each update the engine's GL globe
+  pointed the list they read at the previous tiles, so when the update
+  that brought new heights was the last one (the map at rest after DTED
+  loaded), a ray cast went on reading the old, flat tiles: 0 m where the
+  ground was at 517 m. It failed CI's DTED and elevation render checks
+  now and then and blocked unrelated PRs. A new engine patch,
+  `glglobe-raycast-newest-terrain-list.patch`, points that list at the
+  tiles just taken from the terrain service.
 - An option-drag held upward tilted the camera past the horizon, and the
   map's imagery disappeared and did not come back on tilting down (#336).
   The drag now stops at ATAK 5.5's tilt limits (`MapView`'s 0 and 75
