@@ -1,0 +1,44 @@
+--- a/tmp/takeng-src/cpp/renderer/core/GLGlobe.cpp
++++ b/tmp/takeng-src/cpp/renderer/core/GLGlobe.cpp
+@@ -55,6 +55,8 @@
+ #include "util/MathUtils.h"
+ #include "util/Distance.h"
+ #include "GLGlobe.h"
++#include <cstdio>
++#include <string>
+ 
+ using namespace TAK::Engine::Renderer::Core;
+ 
+@@ -2251,7 +2253,31 @@
+         return code;
+     }
+ 
+-    return intersectWithTerrainTiles(value, map_scene, focusTile, this->offscreen.terrainTiles2->data(), this->offscreen.terrainTiles2->size(), x, y);
++    code = intersectWithTerrainTiles(value, map_scene, focusTile, this->offscreen.terrainTiles2->data(), this->offscreen.terrainTiles2->size(), x, y);
++    // macTAK #340 diagnostics: the ray cast reads terrainTiles2; compare it
++    // with both compute buffers at the hit, printed when they disagree
++    if (code == TE_Ok && value->latitude > 37.70 && value->latitude < 37.86 && value->longitude > -122.52 && value->longitude < -122.38) {
++        double el[2] = {NAN, NAN};
++        for (std::size_t b = 0u; b < 2u; b++) {
++            for (const auto &t : offscreen.computeContext[b].terrainTiles)
++                if (TerrainTile_getElevation(&el[b], *t, value->latitude, value->longitude) == TE_Ok)
++                    break;
++        }
++        const int listIdx = (this->offscreen.terrainTiles2 == &offscreen.computeContext[0u].terrainTiles) ? 0 : 1;
++        static std::string mactak340Last;
++        char line[256];
++        snprintf(line, sizeof(line), "#340-gl: ray cast at (%.5f, %.5f) hit %.2f m on buffer %d (read idx %u); buffer 0 gives %.2f m (%zu tiles), buffer 1 gives %.2f m (%zu tiles)",
++                 value->latitude, value->longitude, value->altitude, listIdx, (unsigned)(offscreen.tileCullFboReadIdx % 2u),
++                 el[0], offscreen.computeContext[0u].terrainTiles.size(), el[1], offscreen.computeContext[1u].terrainTiles.size());
++        char key[96];
++        snprintf(key, sizeof(key), "%d %.1f %.1f %.1f", listIdx, value->altitude, el[0], el[1]);
++        if (mactak340Last != key) {
++            mactak340Last = key;
++            fprintf(stderr, "%s\n", line);
++            fflush(stderr);
++        }
++    }
++    return code;
+ }
+ 
+ TAKErr GLGlobe::intersectWithSurfaceMeshImpl(GeoPoint2 *value, const MapSceneModel2 &map_scene, const float x, const float y) NOTHROWS
