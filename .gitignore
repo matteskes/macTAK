@@ -40,3 +40,6 @@ hs_err_pid*.log
 # Own GDAL/PROJ/libspatialite build (dev/deps/build-deps.sh): sources and output
 /dev/deps/build/
 /dev/deps/dist/
+
+# c-review security audit output (Trail of Bits c-review plugin)
+/.c-review-results/
