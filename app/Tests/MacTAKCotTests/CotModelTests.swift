@@ -29,8 +29,19 @@ final class CotModelTests: XCTestCase {
         XCTAssertThrowsError(try CotEvent.parse(event("", attributes: "uid='u'"))) {
             XCTAssertEqual($0 as? CotParseError, .missing("type"))
         }
-        XCTAssertThrowsError(try CotEvent.parse(event("<point lat='x' lon='1'/>"))) {
+        XCTAssertThrowsError(try CotEvent.parse(event("<point lon='1'/>"))) {
             XCTAssertEqual($0 as? CotParseError, .missing("point lat"))
+        }
+        XCTAssertThrowsError(try CotEvent.parse(event("<point lat='1'/>"))) {
+            XCTAssertEqual($0 as? CotParseError, .missing("point lon"))
+        }
+        for key in ["time", "start", "stale"] {
+            let xml = "<event uid='u' type='a-f-G' how='m-g' time='2026-11-17T12:00:00Z'"
+                + " start='2026-11-17T12:00:00Z' stale='2026-11-17T12:00:00Z'/>"
+            let without = xml.replacingOccurrences(of: " \(key)='2026-11-17T12:00:00Z'", with: "")
+            XCTAssertThrowsError(try CotEvent.parse(without), key) {
+                XCTAssertEqual($0 as? CotParseError, .missing(key))
+            }
         }
     }
 
@@ -52,21 +63,59 @@ final class CotModelTests: XCTestCase {
         XCTAssertEqual(lowercaseNaN.point, CotPoint(lat: 1, lon: 2), "Java refuses these, so they fall back to unknown")
     }
 
-    func testRefusesALatOrLonJavaCannotParse() {
-        for bad in ["nan", "inf", "-infinity", "INF"] {
-            XCTAssertThrowsError(try CotEvent.parse(event("<point lat='\(bad)' lon='1'/>")), bad) {
-                XCTAssertEqual($0 as? CotParseError, .missing("point lat"))
-            }
-            XCTAssertThrowsError(try CotEvent.parse(event("<point lat='1' lon='\(bad)'/>")), bad) {
-                XCTAssertEqual($0 as? CotParseError, .missing("point lon"))
-            }
+    func testAnUnparseableLatOrLonKeepsTheEventAtZeroWithNoDetail() throws {
+        for (lat, lon) in [("nan", "1"), ("1", "inf"), ("-infinity", "1"), ("1", "INF"), ("x", "1"), ("1", "0x1A")] {
+            let e = try CotEvent.parse(event("<point lat='\(lat)' lon='\(lon)'/><detail><remarks>r</remarks></detail>"))
+            XCTAssertEqual(e.uid, "u", "\(lat) \(lon)")
+            XCTAssertEqual(e.point, .zero, "\(lat) \(lon)")
+            XCTAssertNil(e.detail, "\(lat) \(lon)")
+            XCTAssertTrue(e.isValid, "0,0 is a valid point, so ATAK shows the item there")
         }
+        let detailFirst = try CotEvent.parse(event("<detail><remarks>r</remarks></detail><point lat='x' lon='1'/>"))
+        XCTAssertEqual(detailFirst.detail("remarks")?.innerText, "r", "a detail before the point is kept")
+        XCTAssertEqual(detailFirst.point, .zero)
     }
 
     func testANaNLatParsesButLeavesTheEventInvalid() throws {
         let nan = try CotEvent.parse(event("<point lat='NaN' lon='2'/>"))
         XCTAssertTrue(nan.point.lat.isNaN)
         XCTAssertFalse(nan.isValid)
+    }
+
+    // #368: what an ATAK user sees, a macTAK user sees.
+
+    func testKeepsCDATATextAsKXMLDoes() throws {
+        let e = try CotEvent.parse(event("<detail><remarks>a<![CDATA[ <b> & ]]>c</remarks></detail>"))
+        XCTAssertEqual(e.detail("remarks")?.innerText, "a <b> & c")
+    }
+
+    func testTrimsTextAsJavasTrimDoes() throws {
+        let e = try CotEvent.parse(event("<detail><remarks>\u{00A0}x\u{00A0}\n</remarks></detail>"))
+        XCTAssertEqual(e.detail("remarks")?.innerText, "\u{00A0}x\u{00A0}", "String.trim() keeps a no-break space")
+    }
+
+    func testReadsTypeHowAndVersionAsTheKernelsSettersDo() throws {
+        let trimmed = try CotEvent.parse("<event version=' 2.0 ' uid=' u ' type=' a-h-G ' how=' h-e '"
+            + " time='2026-11-17T12:00:00Z' start='2026-11-17T12:00:00Z' stale='2026-11-17T12:00:00Z'/>")
+        XCTAssertEqual(trimmed.uid, " u ", "setUID keeps the uid as sent")
+        XCTAssertEqual(trimmed.type, "a-h-G")
+        XCTAssertEqual(trimmed.how, "h-e")
+        XCTAssertEqual(trimmed.version, "2.0")
+        for empty in ["", "  "] {
+            let e = try CotEvent.parse("<event uid='u' type='a-h-G' how='\(empty)'"
+                + " time='2026-11-17T12:00:00Z' start='2026-11-17T12:00:00Z' stale='2026-11-17T12:00:00Z'/>")
+            XCTAssertEqual(e.how, "m-g-g", "setHow turns an empty how into machine-generated-garbage")
+            XCTAssertTrue(e.isValid)
+        }
+    }
+
+    func testRefusesABlankUidOrType() {
+        XCTAssertThrowsError(try CotEvent.parse(event("", attributes: "uid=' ' type='a-f-G'"))) {
+            XCTAssertEqual($0 as? CotParseError, .missing("uid"))
+        }
+        XCTAssertThrowsError(try CotEvent.parse(event("", attributes: "uid='u' type=' '"))) {
+            XCTAssertEqual($0 as? CotParseError, .missing("type"))
+        }
     }
 
     // d: the kernel's CotPoint.isInvalid on the CoT side, and the map side's
