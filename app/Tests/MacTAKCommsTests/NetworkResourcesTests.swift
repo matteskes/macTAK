@@ -11,7 +11,8 @@
 //   place, the inner link a child; one refresh of the link, and the inner
 //   onInterval link refreshing as its own resource;
 // - basic auth: a 401, the login asked once and saved, then used without
-//   asking; three wrong logins fail;
+//   asking; three wrong logins fail; after a redirect to another host, the
+//   prompt and the login go to the redirect's target (#366);
 // - the list's rules (renaming, soft update, MD5 duplicates, delete, quit),
 //   NetworkLinkRefresh's kept cancelled task, CoT b-i-r-r, the dialog's
 //   checks and outcomes, and the Overlay Manager's list.
@@ -408,6 +409,29 @@ final class NetworkResourcesTests: XCTestCase {
         XCTAssertEqual(statuses, [401, 401, 401])
     }
 
+    /// #366: a redirect to another host that asks for a login. As 5.5, the
+    /// prompt names the redirect's target and the login goes straight to
+    /// it, saved under the original host.
+    func testALoginAfterARedirectGoesToItsTarget() async throws {
+        let other = try TestHTTPServer()
+        let good = RemoteHTTP.encode("u", "p")
+        let target = "http://localhost:\(other.port)/secret"
+        other.route("/secret", .init(contentType: "text/plain", body: Data("ok".utf8), authorization: good))
+        server.route("/moved", .init(status: 302, location: target))
+        let logins = MemoryLogins()
+        let asked = Asked()
+        let http = RemoteHTTP(credentials: logins)
+        http.prompt = { url, status in await asked.add(status, url); return ("u", "p") }
+        let reply = try await http.get(server.url("/moved"), anyRedirect: false)
+        XCTAssertEqual(String(decoding: reply.body, as: UTF8.self), "ok")
+        let urls = await asked.urls
+        XCTAssertEqual(urls.map(\.absoluteString), [target])
+        XCTAssertEqual(other.authorizations, [nil, good])
+        XCTAssertEqual(server.count("/moved"), 1)
+        XCTAssertEqual(logins.credentials(host: "127.0.0.1")?.user, "u")
+        XCTAssertNil(logins.credentials(host: "localhost"))
+    }
+
     /// Not as 5.5 (the owner's decision): a certificate the Mac doesn't
     /// trust fails the download, where 5.5 accepts any.
     func testAnUntrustedCertificateFails() async throws {
@@ -660,7 +684,9 @@ private final class MemoryLogins: HTTPCredentialStore, @unchecked Sendable {
 
 private actor Asked {
     var statuses: [Int] = []
+    var urls: [URL] = []
     func add(_ s: Int) { statuses.append(s) }
+    func add(_ s: Int, _ url: URL) { statuses.append(s); urls.append(url) }
 }
 
 private final class OpenedPaths: @unchecked Sendable {

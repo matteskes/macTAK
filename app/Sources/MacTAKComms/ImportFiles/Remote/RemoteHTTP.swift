@@ -17,7 +17,9 @@
 //   with the credentials saved for it, then up to three times with what the
 //   user enters (each entry is saved), one prompt at a time per host. A
 //   host the user cancels isn't asked again this session (the app's
-//   prompt, 5.5's AtakAuthenticatedConnectionCallback).
+//   prompt, 5.5's AtakAuthenticatedConnectionCallback). After a redirect,
+//   the prompt and the retries go to where the first try ended
+//   (conn.getURL()); the login is still saved for the original host.
 //
 // Not as 5.5, by the owner's decision (2026-11-30): HTTPS certificates are
 // checked. 5.5 accepts any certificate here (setAcceptAllVerifier) and
@@ -136,14 +138,24 @@ public final class RemoteHTTP: RemoteFetcher, @unchecked Sendable {
         let domain = domain(site)
         var status = -1
         var raised: Error?
+        // 5.5 prompts with and retries conn.getURL(): once the first
+        // connection has followed a redirect, that is where it ended, while
+        // the domain and the saved login stay the original host's (#366).
+        var target = url
+        var first = true
+        func attempt(_ authorization: String?) async throws -> Attempt {
+            let tried = try await connect(target, authorization: authorization, anyRedirect: anyRedirect)
+            if first { first = false; target = tried.url ?? url }
+            return tried
+        }
 
         if !domain.requiresAuthorization {
-            let attempt = try await connect(url, authorization: nil, anyRedirect: anyRedirect)
-            if let reply = attempt.reply { return reply }
-            status = attempt.status
+            let tried = try await attempt(nil)
+            if let reply = tried.reply { return reply }
+            status = tried.status
             domain.requiresAuthorization = Self.isBadAccess(status)
-            raised = attempt.error
-            if !Self.isBadAccess(status) { throw attempt.error }
+            raised = tried.error
+            if !Self.isBadAccess(status) { throw tried.error }
         }
 
         if domain.requiresAuthorization, let prompt {
@@ -151,30 +163,29 @@ public final class RemoteHTTP: RemoteFetcher, @unchecked Sendable {
             defer { Task { await domain.gate.unlock() } }
             // cached credentials first
             if let c = credentials.credentials(host: site), !c.password.isEmpty {
-                let attempt = try await connect(url, authorization: Self.encode(c.user, c.password),
-                                                anyRedirect: anyRedirect)
-                if let reply = attempt.reply { return reply }
-                status = attempt.status
+                let tried = try await attempt(Self.encode(c.user, c.password))
+                if let reply = tried.reply { return reply }
+                status = tried.status
                 if Self.isBadAccess(status) {
-                    raised = attempt.error
+                    raised = tried.error
                 } else {
                     domain.requiresAuthorization = false
-                    throw attempt.error
+                    throw tried.error
                 }
             }
             var authorization: String?
             for i in 0..<Self.loginAttempts {
-                if let entered = await prompt(url, status) {
+                if let entered = await prompt(target, status) {
                     authorization = Self.encode(entered.user, entered.password)
                     credentials.save(host: site, user: entered.user, password: entered.password)
                 }
-                let attempt = try await connect(url, authorization: authorization, anyRedirect: anyRedirect)
-                if let reply = attempt.reply { return reply }
-                status = attempt.status
+                let tried = try await attempt(authorization)
+                if let reply = tried.reply { return reply }
+                status = tried.status
                 if authorization != nil, Self.isBadAccess(status), i < Self.loginAttempts - 1 { continue }
                 domain.authorizationFailed = true
                 domain.requiresAuthorization = domain.requiresAuthorization && Self.isBadAccess(status)
-                throw attempt.error
+                throw tried.error
             }
         }
         if let raised { throw raised }
@@ -190,6 +201,8 @@ public final class RemoteHTTP: RemoteFetcher, @unchecked Sendable {
         var reply: RemoteReply?
         var status: Int
         var error: Error
+        /// The URL the reply came from, after any redirect; nil for no reply.
+        var url: URL?
     }
 
     private func connect(_ url: URL, authorization: String?, anyRedirect: Bool) async throws -> Attempt {
@@ -202,18 +215,20 @@ public final class RemoteHTTP: RemoteFetcher, @unchecked Sendable {
         } catch {
             if let status = delegate.refusedStatus {
                 return Attempt(reply: nil, status: status,
-                               error: RemoteFetchError(description: "Server returned HTTP response code: \(status) for URL: \(url)"))
+                               error: RemoteFetchError(description: "Server returned HTTP response code: \(status) for URL: \(url)"),
+                               url: delegate.refusedURL)
             }
-            return Attempt(reply: nil, status: -1, error: error)
+            return Attempt(reply: nil, status: -1, error: error, url: nil)
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         if status >= 400 {
             return Attempt(reply: nil, status: status,
-                           error: RemoteFetchError(description: "Server returned HTTP response code: \(status) for URL: \(url)"))
+                           error: RemoteFetchError(description: "Server returned HTTP response code: \(status) for URL: \(url)"),
+                           url: response.url)
         }
         let type = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")
         return Attempt(reply: RemoteReply(body: data, contentType: type), status: status,
-                       error: RemoteFetchError(description: ""))
+                       error: RemoteFetchError(description: ""), url: response.url)
     }
 }
 
@@ -225,6 +240,8 @@ final class TaskRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable
 
     /// The status of a reply whose login challenge was cancelled.
     private(set) var refusedStatus: Int?
+    /// The URL of that reply.
+    private(set) var refusedURL: URL?
 
     /// Server trust is the Mac's own check. A login or client-certificate
     /// challenge is cancelled and its 401 or 403 kept: URLSession would
@@ -236,6 +253,7 @@ final class TaskRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable
             completionHandler(.performDefaultHandling, nil)
         } else {
             refusedStatus = (challenge.failureResponse as? HTTPURLResponse)?.statusCode ?? 401
+            refusedURL = challenge.failureResponse?.url ?? task.currentRequest?.url
             completionHandler(.cancelAuthenticationChallenge, nil)
         }
     }
