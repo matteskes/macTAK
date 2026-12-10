@@ -210,6 +210,67 @@ public final class ServerConnections: ObservableObject {
         }
     }
 
+    // MARK: - preferences (G5, #310)
+
+    /// PreferenceControl, which a package's and a profile's .pref files
+    /// load through (the app's); with none, only their callsign applies.
+    public var preferences: PreferenceControl?
+
+    /// Loads the non-connection preferences of a package's .pref files, as
+    /// 5.5's import loads every .pref it sorts; its servers come in through
+    /// importServers, with their certificates, instead of addStream.
+    private func loadPreferences(of package: DataPackage) {
+        guard let preferences else { return }
+        for file in package.preferenceFiles {
+            do {
+                try preferences.loadSettings(file.data, name: file.name, type: .other)
+            } catch {
+                NSLog("ServerConnections: \(file.name)'s preferences didn't load: \(error)")
+            }
+        }
+    }
+
+    /// CotServiceRemote.addStream for a loaded .pref's cot_streams
+    /// connection: a new server, or the one at that address updated (5.5
+    /// keys its streams by connect string). Its certificates are read from
+    /// `certificates` (atak/cert, where 5.5's ImportCertResolver sorts
+    /// them) by file name; one missing, or with no password, is left out
+    /// and the server keeps what it had.
+    public func addStream(_ c: PreferenceControl.Connection, certificates: URL?) {
+        guard let connect = c.connectString, let address = try? ConnectString(parsing: connect) else {
+            NSLog("ServerConnections: a .pref stream with no usable connect string: \(c.connectString ?? "null")")
+            return
+        }
+        let existing = servers.first { $0.address == address }
+        var server = existing ?? ServerConfig(description: connect, address: address)
+        server.description = c.description ?? connect
+        server.enabled = c.enabled
+        server.useAuth = c.useAuth
+        server.cacheCredentials = c.cacheCreds.flatMap { $0.isEmpty ? nil : $0 }
+        server.enrollForCertificate = c.enrollForCertificateWithTrust
+        if let enrollUseTrust = c.enrollUseTrust { server.enrollUseTrust = enrollUseTrust }
+        if let pkcs12 = Self.certificate(c.caLocation, in: certificates), let password = c.caPassword {
+            do { server.truststore = try identities.importTruststore(pkcs12: pkcs12, password: password) } catch {
+                NSLog("ServerConnections: \(connect)'s truststore didn't import: \(error)")
+            }
+        }
+        if let pkcs12 = Self.certificate(c.certificateLocation, in: certificates), let password = c.clientPassword {
+            do { server.identity = try identities.importIdentity(pkcs12: pkcs12, password: password) } catch {
+                NSLog("ServerConnections: \(connect)'s client certificate didn't import: \(error)")
+            }
+        }
+        if existing == nil { add(server) } else { replace(server) }
+    }
+
+    /// The file a location names, by its last path component only, in
+    /// `directory`; nil when there is none.
+    private static func certificate(_ location: String?, in directory: URL?) -> Data? {
+        guard let location, !location.isEmpty, let directory else { return nil }
+        let name = (location as NSString).lastPathComponent
+        guard !name.isEmpty, name != "..", name != "." else { return nil }
+        return try? Data(contentsOf: directory.appendingPathComponent(name))
+    }
+
     // MARK: - the list
 
     public func add(_ server: ServerConfig) {
@@ -233,6 +294,7 @@ public final class ServerConnections: ObservableObject {
     public func importPackage(at url: URL) throws -> [ServerConfig] {
         let package = try DataPackage.open(url)
         let added = try identities.importServers(from: package)
+        loadPreferences(of: package)
         if let callsign = package.callsign { setCallsign(callsign) }
         for server in added { add(server) }
         return added
@@ -281,6 +343,7 @@ public final class ServerConnections: ObservableObject {
         defer { Task { await enrolling.shutdown() } }
         var result = try await identities.enroll(server, user: user, password: password, using: enrolling,
                                                  port: enrollmentPort)
+        if let profile = result.profile { loadPreferences(of: profile) }
         if let callsign = result.profile?.callsign { setCallsign(callsign) }
         result.server.enabled = true
         replace(result.server)

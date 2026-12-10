@@ -77,6 +77,14 @@ public final class ImportResolvers: @unchecked Sendable {
     /// The app's atakdata directory, whose .cot files CotCallback deletes
     /// once imported.
     public var atakdata: URL?
+    /// PreferenceControl, for ImportPrefResolver (G5, #310); with none, no
+    /// .pref file sorts.
+    public var preferenceControl: PreferenceControl?
+    /// pref_import_pref_action's value, for ImportPrefResolver.
+    public var preferenceImportAction: (@Sendable () -> String?)?
+    /// ImportPrefResolver's question before it applies a file's other
+    /// preferences.
+    public var preferencePrompt: ImportPrefResolver.Prompt?
     /// The data package watcher's file store (G4.5b), from which
     /// MissionPackageCallback drops a package it overwrites.
     public var missionPackageFiles: FileInfoStore?
@@ -136,6 +144,13 @@ public final class ImportResolvers: @unchecked Sendable {
                               featureContentParses: featureContentParses),
             ImportMVTResolver(ext: ".mbtiles", displayName: "Mapbox Vector Tiles", destinationDir: overlays,
                               featureContentParses: featureContentParses),
+        ]
+        if let preferenceControl {
+            sorters.append(ImportPrefResolver(displayName: "Preference File", control: preferenceControl,
+                                              action: preferenceImportAction ?? { nil },
+                                              prompt: preferencePrompt))
+        }
+        sorters += [
             ImportSHPResolver(displayName: "Shapefile", destinationDir: overlays),
             ImportSHPZResolver(displayName: "Zipped Shapefile", destinationDir: overlays),
             ImportMissionV1PackageResolver(destinationDir: missionPackages, displayName: "Data Package", strict: true),
