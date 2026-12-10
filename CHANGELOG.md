@@ -445,6 +445,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A remote import whose URL redirected to another host that asked for a
+  login could never log in (#366). macTAK prompted with and retried the
+  original URL, and the login header was dropped again on the redirect.
+  As ATAK 5.5 does with `conn.getURL()`, the prompt and the retries now
+  go to where the first try ended; the login is still saved for the
+  original host, as in 5.5.
 - Terrain hit tests and the terrain mesh's height lookups could stay one
   terrain update behind (#340). After each update the engine's GL globe
   pointed the list they read at the previous tiles, so when the update

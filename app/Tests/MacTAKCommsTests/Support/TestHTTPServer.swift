@@ -12,6 +12,8 @@ final class TestHTTPServer: @unchecked Sendable {
         var body = Data()
         /// When set, a request without exactly this Authorization gets 401.
         var authorization: String?
+        /// When set, the reply carries this Location header.
+        var location: String?
     }
 
     private let listener: NWListener
@@ -96,6 +98,7 @@ final class TestHTTPServer: @unchecked Sendable {
         var text = "HTTP/1.1 \(reply.status) \(reply.status == 200 ? "OK" : "Error")\r\n"
         text += "Content-Length: \(reply.body.count)\r\nConnection: close\r\n"
         if let type = reply.contentType { text += "Content-Type: \(type)\r\n" }
+        if let location = reply.location { text += "Location: \(location)\r\n" }
         if reply.status == 401 { text += "WWW-Authenticate: Basic realm=\"test\"\r\n" }
         text += "\r\n"
         c.send(content: Data(text.utf8) + reply.body, completion: .contentProcessed { _ in c.cancel() })
