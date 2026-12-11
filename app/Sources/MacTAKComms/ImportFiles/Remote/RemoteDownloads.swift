@@ -45,6 +45,7 @@
 // resolver (G4.7a).
 
 import Foundation
+import MacTAKCot
 
 /// NetworkLinkDownloader: notices, what is downloading, the refresher.
 @MainActor
@@ -183,7 +184,7 @@ public final class ImportFileDownloader: NetworkLinkDownloader {
         resource.localPath = file.path
         resource.md5 = result.fileMD5
         resource.setType(result.type)
-        resource.lastRefreshed = Int64(Date().timeIntervalSince1970 * 1000)
+        resource.lastRefreshed = Cot.millisRoundedDown(Date())
         resources.updateResource(resource, updateLocalPath: true)
     }
 
@@ -416,7 +417,7 @@ public final class KMLNetworkLinkDownloader: NetworkLinkDownloader {
             res.localPath = file.path
             res.md5 = md5
             let modified = (try? fm.attributesOfItem(atPath: file.path)[.modificationDate] as? Date) ?? Date()
-            res.lastRefreshed = Int64(modified.timeIntervalSince1970 * 1000)
+            res.lastRefreshed = Cot.millisRoundedDown(modified)
             // the legacy sorter, in place: ImportReceiver's import, no flags
             resources.importInPlace(file, mime: mime)
             sorted += 1

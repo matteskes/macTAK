@@ -41,6 +41,8 @@ public enum RangeBearingEvent {
     public static let red: Int32 = -65536
     /// toCot's stroke weight.
     public static let strokeWeight = 3.0
+    /// toCot's stale: a day.
+    public static let staleSeconds: TimeInterval = 24 * 3600
 
     /// The line `uid` from `start` to `end` as 5.5's toCot writes it.
     /// `startUID` and `endUID` name an end's marker when 5.5 would;
@@ -74,7 +76,7 @@ public enum RangeBearingEvent {
         value("color", String(color))
         if archive { detail.add(CotDetail("archive")) }
         if let creator { detail.add(creator.creatorDetail) }
-        return CotEvent(uid: uid, type: type, time: now, stale: now.addingTimeInterval(24 * 3600), how: how,
+        return CotEvent(uid: uid, type: type, time: now, stale: now.addingTimeInterval(Self.staleSeconds), how: how,
                         point: CotPoint(mapPoint: start), detail: detail)
     }
 
