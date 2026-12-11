@@ -264,6 +264,67 @@ final class MissionPackageTests: XCTestCase {
         XCTAssertTrue(io.env.files.log().isEmpty, "only a kept package is logged")
     }
 
+    func testIsInsideResolvesDotDotAndComparesWholeComponents() {
+        let base = URL(fileURLWithPath: "/a/b", isDirectory: true)
+        XCTAssertTrue(MissionPackageExtractor.isInside(base.appendingPathComponent("c.shp"), base))
+        XCTAssertTrue(MissionPackageExtractor.isInside(base.appendingPathComponent("x/y.shp"), base))
+        XCTAssertTrue(MissionPackageExtractor.isInside(base.appendingPathComponent("x/../c.shp"), base))
+        XCTAssertTrue(MissionPackageExtractor.isInside(base.appendingPathComponent("/c.shp"), base),
+                      "a leading slash is appended, not absolute")
+        XCTAssertFalse(MissionPackageExtractor.isInside(base.appendingPathComponent("../c.shp"), base))
+        XCTAssertFalse(MissionPackageExtractor.isInside(base.appendingPathComponent("x/../../c.shp"), base))
+        XCTAssertFalse(MissionPackageExtractor.isInside(URL(fileURLWithPath: "/a/bc/c.shp"), base),
+                       "compared by whole component")
+        XCTAssertFalse(MissionPackageExtractor.isInside(base, base), "a directory isn't inside itself")
+        XCTAssertFalse(MissionPackageExtractor.isInside(base.appendingPathComponent("."), base))
+    }
+
+    @MainActor
+    func testAShapefilePartThatClimbsOutIsRefusedAndTheRestImports() async throws {
+        let (_, resolvers, io, _, extracted) = try await chain()
+        defer { io.disableFileWatching() }
+        let w = ZipFileWriter()
+        try w.add("shp/ok.shp", Data([0, 0, 0x27, 0x0A]))
+        try w.add("shp/ok.dbf", Data([1]))
+        try w.add("shp/evil.dbf", Data([2]))
+        try w.add("../../escape.shp", Data([0, 0, 0x27, 0x0A]))
+        try w.add("MANIFEST/manifest.xml", Data("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <MissionPackageManifest version="2">
+               <Configuration>
+                  <Parameter name="uid" value="363-climb"/>
+                  <Parameter name="name" value="climb"/>
+               </Configuration>
+               <Contents>
+                  <Content ignore="false" zipEntry="shp/ok.shp"/>
+                  <Content ignore="true" zipEntry="shp/ok.dbf">
+                     <Parameter name="refContent" value="shp/ok.shp"/>
+                     <Parameter name="name" value="ok.dbf"/>
+                  </Content>
+                  <Content ignore="true" zipEntry="shp/evil.dbf">
+                     <Parameter name="refContent" value="shp/ok.shp"/>
+                     <Parameter name="name" value="../../../../escaped.dbf"/>
+                  </Content>
+                  <Content ignore="false" zipEntry="../../escape.shp"/>
+               </Contents>
+            </MissionPackageManifest>
+            """.utf8))
+        let src = dir.appendingPathComponent("in/climb.zip")
+        try FileManager.default.createDirectory(at: src.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try w.archive().write(to: src)
+        let result = await ImportFileTask(resolvers: resolvers, flags: [.copyFile]).run(src.path)
+        XCTAssertTrue(result.isSuccess, result.error ?? "")
+        try await waitFor("the extraction") { extracted.list == ["climb.zip true"] }
+        for name in ["ok.shp", "ok.dbf"] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: overlays.appendingPathComponent(name).path), name)
+        }
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil))
+        for case let file as URL in files {
+            XCTAssertNotEqual(file.lastPathComponent, "escaped.dbf")
+            XCTAssertNotEqual(file.lastPathComponent, "escape.shp")
+        }
+    }
+
     @MainActor
     func testAPlainZipIsRewrittenAsAPackageThenExtracted() async throws {
         let (engine, resolvers, io, items, extracted) = try await chain()

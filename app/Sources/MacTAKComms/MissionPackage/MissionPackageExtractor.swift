@@ -329,6 +329,15 @@ enum MissionPackageExtractor {
         return event
     }
 
+    /// Whether `file` is inside `dir` (and isn't `dir` itself), after "."
+    /// and ".." are resolved; compared by path component, so /a/bc isn't
+    /// inside /a/b. Lexical: nothing a package writes is a symlink.
+    static func isInside(_ file: URL, _ dir: URL) -> Bool {
+        let filePath = file.standardizedFileURL.pathComponents
+        let dirPath = dir.standardizedFileURL.pathComponents
+        return filePath.count > dirPath.count && Array(filePath.prefix(dirPath.count)) == dirPath
+    }
+
     /// UnzipFile: the entry written to `file`, its directories made; one
     /// already there is replaced (5.5's renameIfExists is false here).
     static func unzip(_ entry: ZipArchive.Entry, from zip: ZipArchive, to file: URL) throws {
