@@ -146,7 +146,8 @@ final class CotResolverTests: XCTestCase {
         defer { keychain.delete() }
         let settings = MemorySettings()
         let connections = ServerConnections(settings: settings, identities: keychain.store, me: .testing(settings))
-        connections.importCot(#"<event uid="x" type="a-h-G" how=""><point lat="1" lon="2"/></event>"#)
+        connections.importCot(#"<event uid="x" type="a-h-G" time="2026-12-05T12:00:00Z" start="2026-12-05T12:00:00Z""#
+            + #" stale="2026-12-05T12:05:00Z"><point lat="1" lon="2"/></event>"#)
         connections.importCot("not CoT")
         XCTAssertNil(connections.items.markers["x"], "no how: CotEvent.isValid fails")
         let sa = #"<event version="2.0" uid="peer" type="a-f-G-U-C" how="m-g""#

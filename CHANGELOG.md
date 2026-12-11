@@ -447,10 +447,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - A CoT point's numbers are read as ATAK 5.5's `CotContentHandler` reads
   them, with Java's `Double.parseDouble` (#365). `" 1.5 "` and `"1.5d"`
-  are now numbers, and `"nan"` and `"inf"` aren't. A `lat` or `lon` Java
-  can't parse refuses the event, where 5.5 keeps the event at 0,0
-  with no detail (#368). A `hae`, `ce` or `le` Java can't parse is still
-  unknown.
+  are now numbers, and `"nan"` and `"inf"` aren't. A `hae`, `ce` or `le`
+  Java can't parse is still unknown.
+- A CoT event now shows as it does to an ATAK user (#368). CDATA text is
+  kept; `type`, `how` and `version` are trimmed, and an empty `how` is
+  `m-g-g`, so the event shows; a leaf's text is trimmed as Java trims it,
+  keeping a no-break space. A `lat` or `lon` that can't be parsed gives the
+  event at 0,0 with no detail, where it was refused; a missing `time`,
+  `start` or `stale` is refused, where it was imported as now.
 - A remote import whose URL redirected to another host that asked for a
   login could never log in (#366). macTAK prompted with and retried the
   original URL, and the login header was dropped again on the redirect.
