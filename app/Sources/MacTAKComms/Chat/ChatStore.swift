@@ -18,6 +18,7 @@
 // use a temporary file. It is used from the main actor only.
 
 import Foundation
+import MacTAKCot
 
 public struct ChatLine: Sendable, Equatable, Identifiable {
     public var id: String { messageId }
@@ -110,8 +111,8 @@ public final class ChatStore {
                 INSERT OR REPLACE INTO Chat(messageId, conversationId, conversationName, senderUid, senderCallsign,
                   message, sentTime, receiveTime, readTime, status, outgoing, seen) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
                 """, [line.messageId, line.conversationId, line.conversationName, line.senderUid,
-                      line.senderCallsign, line.text, Self.millis(line.sentTime), line.receiveTime.map(Self.millis),
-                      line.readTime.map(Self.millis), Self.statusName(line.status), line.outgoing ? 1 : 0,
+                      line.senderCallsign, line.text, Cot.millis(line.sentTime), line.receiveTime.map(Cot.millis),
+                      line.readTime.map(Cot.millis), Self.statusName(line.status), line.outgoing ? 1 : 0,
                       line.seen ? 1 : 0])
         }
     }
@@ -146,7 +147,7 @@ public final class ChatStore {
                 SELECT conversationId, conversationName, SUM(CASE WHEN \(Self.unseen) THEN 1 ELSE 0 END),
                   MAX(sentTime) FROM Chat GROUP BY conversationId
                 """, []) { row in
-                out.append((id: row.text(0), name: row.text(1), unread: Int(row.int(2)), last: Self.date(row.int(3))))
+                out.append((id: row.text(0), name: row.text(1), unread: Int(row.int(2)), last: Cot.date(millis: row.int(3))))
             }
         }
         return out
@@ -262,19 +263,16 @@ public final class ChatStore {
             SELECT messageId, conversationId, conversationName, senderUid, senderCallsign, message, sentTime,
               receiveTime, readTime, status, outgoing, seen FROM Chat \(clause)
             """, args) { row in
-            func optionalDate(_ i: Int32) -> Date? { row.isNull(i) ? nil : Self.date(row.int(i)) }
+            func optionalDate(_ i: Int32) -> Date? { row.isNull(i) ? nil : Cot.date(millis: row.int(i)) }
             out.append(ChatLine(messageId: row.text(0), conversationId: row.text(1),
                                 conversationName: row.text(2), senderUid: row.text(3),
                                 senderCallsign: row.text(4), text: row.text(5),
-                                sentTime: Self.date(row.int(6)), receiveTime: optionalDate(7),
+                                sentTime: Cot.date(millis: row.int(6)), receiveTime: optionalDate(7),
                                 readTime: optionalDate(8), status: Self.status(row.text(9)),
                                 outgoing: row.int(10) != 0, seen: row.int(11) != 0))
         }
         return out
     }
-
-    private static func millis(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
-    private static func date(_ millis: Int64) -> Date { Date(timeIntervalSince1970: TimeInterval(millis) / 1000) }
 
     /// ChatLine.Status's names, as ChatDatabase stores them.
     private static func statusName(_ s: ChatStatus) -> String {

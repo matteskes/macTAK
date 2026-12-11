@@ -16,6 +16,7 @@
 
 import CryptoKit
 import Foundation
+import MacTAKCot
 
 /// FileInfo: one row.
 public struct FileInfo: Sendable, Equatable {
@@ -38,7 +39,7 @@ public struct FileInfo: Sendable, Equatable {
         destinationPath = file.deletingLastPathComponent().path
         self.contentType = contentType
         sizeInBytes = (attributes?[.size] as? NSNumber)?.intValue ?? 0
-        updateTime = Int64(((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) * 1000)
+        updateTime = Cot.millisRoundedDown((attributes?[.modificationDate] as? Date) ?? Date(timeIntervalSince1970: 0))
         self.userName = userName
         self.userLabel = userLabel
         self.fileMetadata = fileMetadata
@@ -61,7 +62,7 @@ public struct FileInfo: Sendable, Equatable {
     public mutating func readFile() {
         let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)
         sizeInBytes = (attributes?[.size] as? NSNumber)?.intValue ?? 0
-        updateTime = Int64(((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) * 1000)
+        updateTime = Cot.millisRoundedDown((attributes?[.modificationDate] as? Date) ?? Date(timeIntervalSince1970: 0))
         sha256sum = Self.sha256(file)
     }
 
@@ -170,7 +171,7 @@ public final class FileInfoStore: @unchecked Sendable {
         locked {
             do {
                 try db.run("INSERT INTO FileTransferLog(type, name, desc, size, time) VALUES(?,?,?,?,?)",
-                           [type.rawValue, name, description, size, Int64(time.timeIntervalSince1970 * 1000)])
+                           [type.rawValue, name, description, size, Cot.millisRoundedDown(time)])
             } catch {
                 NSLog("FileInfoStore: \(error)")
             }

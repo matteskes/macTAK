@@ -236,17 +236,9 @@ final class DataPackagesUI: ObservableObject {
         }()
         fileDetails = FileDetails(name: DataPackages.abbreviate(file.lastPathComponent, limit: 40),
                                   directory: file.deletingLastPathComponent().path, type: type,
-                                  size: DataPackages.lengthString(size), date: Self.dateFormat.string(from: date),
+                                  size: DataPackages.lengthString(size), date: TimeFormats.full.string(from: date),
                                   path: path)
     }
-
-    /// TIME_FORMAT_FULL: "dd MMM yyyy HH:mm:ss", UTC.
-    static let dateFormat: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "dd MMM yyyy HH:mm:ss"
-        f.timeZone = TimeZone(identifier: "UTC")
-        return f
-    }()
 
     /// A file row's go-to, the app's part.
     func goToFile(_ node: OverlayTree.Node) {

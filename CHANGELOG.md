@@ -258,6 +258,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Java-millisecond conversions go through `Cot` (audit S6, S7, N9).
+  `Cot.millisRoundedDown` and `Cot.date(millis:)` join `Cot.millis`,
+  replacing hand-written conversions in the chat, map item, file info and
+  remote resource stores and ChatStore's private copies; each keeps its
+  rounding. Data Packages and Remote Resources share one
+  TIME_FORMAT_FULL formatter (`TimeFormats.full`), and the range and
+  bearing line's one-day stale is named `staleSeconds`, as routes' and
+  chat's now are. No behaviour change.
+
 - The G4 plan gains the rest of ATAK 5.5's elevation (`docs/roadmap.md`,
   `dev/g4/NOTES.md`). G4.4c is DTED streaming: missing level 0 cells
   under the view downloaded from the elevation server, 5.5's two
