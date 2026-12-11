@@ -445,6 +445,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A data package's 128 MiB size cap now measures the file that is read
+  (#361). `DataPackage.open` took the size of a symlink itself, a few
+  bytes, so a link to a larger file passed the cap; it now resolves the
+  link first and checks the bytes read as well. `ImportParsingTests`
+  opens a sparse file over the cap directly and through a link.
 - A data package's `.pref` files are read one at a time (#359, part b).
   `DataPackage` held every `.pref` entry in memory at once, up to
   16 MiB each with no total, and read a PKCS#12 file again for every

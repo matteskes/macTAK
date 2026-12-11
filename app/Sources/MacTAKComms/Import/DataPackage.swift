@@ -75,12 +75,17 @@ public struct DataPackage: Sendable {
     static let maxCertificateBytes = 64 << 20
     static let appPreferences = ["com.atakmap.app_preferences", "com.atakmap.civ_preferences"]
 
+    /// The cap measures what is read (#361): a symlink's own size is not
+    /// its target's, so the link is resolved first, and the bytes read are
+    /// checked again in case the file changed in between.
     public static func open(_ url: URL) throws -> DataPackage {
-        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        guard size <= maxPackageBytes else {
-            throw ImportError("\(url.lastPathComponent) exceeds \(maxPackageBytes) bytes")
-        }
-        return try DataPackage(data: Data(contentsOf: url, options: .mappedIfSafe), name: url.lastPathComponent)
+        let tooBig = ImportError("\(url.lastPathComponent) exceeds \(maxPackageBytes) bytes")
+        let target = url.resolvingSymlinksInPath()
+        let size = (try? target.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size <= maxPackageBytes else { throw tooBig }
+        let data = try Data(contentsOf: target, options: .mappedIfSafe)
+        guard data.count <= maxPackageBytes else { throw tooBig }
+        return try DataPackage(data: data, name: url.lastPathComponent)
     }
 
     /// `requireServer`: a server connection package must configure one; a
