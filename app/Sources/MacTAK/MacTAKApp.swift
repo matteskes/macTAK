@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// This copy's settings (the Overlay Manager keeps Show All there).
     let settings: UserDefaults
     /// The Overlay Manager's state (G3.11b).
-    let overlayManager: OverlayManagerModel
+    let overlayManager: OverlayModel
     /// The importers by content type (5.5's ImporterManager, G4.1b).
     let importers = ImporterManager()
     /// 5.5's import resolvers, under the ATAK directory (G4.1b); nil
@@ -376,15 +376,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dataPackages = list
             dataPackagesUI = DataPackagesUI(packages: list, units: units)
         }
-        overlayManager = OverlayManagerModel(connections: connections, host: host, units: units, settings: settings,
-                                             pointActions: pointActions, routeActions: routeActions,
-                                             featureInspector: featureInspector, featureEditor: featureEditor,
-                                             icon: { [markers] uid in markers.icons[uid] })
+        overlayManager = OverlayModel(connections: connections,
+                                      host: OverlayManagerApp(engine: host, pointActions: pointActions,
+                                                              routeActions: routeActions),
+                                      units: units, settings: settings,
+                                      featureInspector: featureInspector, featureEditor: featureEditor,
+                                      icon: { [markers] uid in markers.icons[uid] })
         super.init()
         let overlayManager = overlayManager, importManager = importManager, networkUI = networkUI
         overlayManager.showImportManager = { importManager.showDialog() }
         if let ui = dataPackagesUI {
-            overlayManager.dataPackagesUI = ui
+            overlayManager.host.dataPackagesUI = ui
             ui.toast = { [networkUI] text in networkUI.toast(text) }
             ui.selectFromOverlays = { tag in overlayManager.startSelect(.dataPackage(tag)) }
             ui.multiSelectDelete = { overlayManager.startSelect(.delete) }
@@ -611,7 +613,7 @@ struct ContentView: View {
     @EnvironmentObject private var routeEditor: RouteEditor
     @EnvironmentObject private var routeActions: RouteActions
     @EnvironmentObject private var connections: ServerConnections
-    @EnvironmentObject private var overlayManager: OverlayManagerModel
+    @EnvironmentObject private var overlayManager: OverlayModel
     @EnvironmentObject private var featureInspector: FeatureInspector
     @EnvironmentObject private var featureEditor: FeatureEditor
 

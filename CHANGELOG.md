@@ -258,6 +258,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The Overlay Manager's model moves into MacTAKComms (audit S5), behind
+  `OverlayManagerHost`, the app's side (the map's view, goTo, the point
+  and route editors, the Data Packages dialogs), and gains tests: a
+  row's title, a click's select and go-to, Multi-Select's Delete, and
+  the distance sort's reference point. No behaviour change.
+
 - Clean-code audit leftovers: the unused `ChatStoreError` alias is gone,
   `MeshConfig` takes the chat group from `ChatRoom.meshAddress` and
   `meshPort` instead of repeating them, and `MetalView` names its 72
