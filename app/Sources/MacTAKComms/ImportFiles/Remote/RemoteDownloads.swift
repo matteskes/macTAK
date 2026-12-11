@@ -93,6 +93,15 @@ public class NetworkLinkDownloader {
     static func detail(_ reason: String, code: Int) -> String {
         code == -1 ? reason : "\(reason) (\(code))"
     }
+
+    /// Puts a download in place, replacing what was there, as 5.5's
+    /// FileOutputStream does; the temporary file goes either way.
+    static func place(_ reply: RemoteReply, at fout: URL) throws {
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: reply.file) }
+        try? fm.removeItem(at: fout)
+        try fm.moveItem(at: reply.file, to: fout)
+    }
 }
 
 /// ImportFileDownloader: a file (a resource that isn't KML).
@@ -133,7 +142,7 @@ public final class ImportFileDownloader: NetworkLinkDownloader {
             let fout = dir.appendingPathComponent(name)
             do {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                try reply.body.write(to: fout)
+                try Self.place(reply, at: fout)
             } catch {
                 connectionError(Self.detail("unable to write download", code: 900))
             }
@@ -258,7 +267,7 @@ public final class KMLNetworkLinkDownloader: NetworkLinkDownloader {
                     let reply = try await fetcher.get(request.url, anyRedirect: true)
                     let fout = request.dir.appendingPathComponent(request.fileName)
                     do {
-                        try reply.body.write(to: fout)
+                        try Self.place(reply, at: fout)
                     } catch {
                         connectionError(Self.detail("unable to write download", code: 900))
                     }

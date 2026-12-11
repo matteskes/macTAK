@@ -445,6 +445,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A remote import download goes to a file instead of memory (#360).
+  `RemoteHTTP` read the whole reply into memory before writing it, so a
+  large or endless reply from a remote resource or a KML network link
+  grew memory until the app was killed; 5.5 streams it to its file.
+  The reply now downloads to a temporary file that the downloader moves
+  into place. A connected TAK server's reply was already capped at
+  64 MiB by commo. `NetworkResourcesTests` covers it.
 - A CoT point's numbers are read as ATAK 5.5's `CotContentHandler` reads
   them, with Java's `Double.parseDouble` (#365). `" 1.5 "` and `"1.5d"`
   are now numbers, and `"nan"` and `"inf"` aren't. A `hae`, `ce` or `le`

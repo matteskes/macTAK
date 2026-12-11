@@ -12,6 +12,8 @@
 //   download follows a redirect to any http or https URL (processRedirect);
 //   a file download only to the same scheme (HttpURLConnection's own), and
 //   keeps the redirect's reply otherwise.
+// - The reply goes to a temporary file, not memory, as 5.5 streams it to
+//   its file (#360); the downloader moves it into place.
 // - Basic auth, per host (makeAuthenticatedConnection with 3 attempts): a
 //   host that answered 401 or 403 is marked as needing it, and is tried
 //   with the credentials saved for it, then up to three times with what the
@@ -28,9 +30,10 @@
 
 import Foundation
 
-/// A GET's result: the body and the reply's Content-Type.
+/// A GET's result: the body, in a temporary file the caller moves or
+/// deletes, and the reply's Content-Type.
 public struct RemoteReply: Sendable {
-    public let body: Data
+    public let file: URL
     public let contentType: String?
 }
 
@@ -106,7 +109,9 @@ public final class RemoteHTTP: RemoteFetcher, @unchecked Sendable {
             let response = try await TakHTTPS.get(url, caPEM: server.caPEM, verifyHost: false,
                                                   client: (server.identity, server.identityPassword),
                                                   legacyTls: server.legacyTls, timeoutSeconds: 40)
-            return RemoteReply(body: response.body, contentType: response.contentType)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("mactak-download-" + UUID().uuidString)
+            try response.body.write(to: file)
+            return RemoteReply(file: file, contentType: response.contentType)
         }
         return try await authenticated(url, anyRedirect: anyRedirect)
     }
@@ -208,10 +213,10 @@ public final class RemoteHTTP: RemoteFetcher, @unchecked Sendable {
     private func connect(_ url: URL, authorization: String?, anyRedirect: Bool) async throws -> Attempt {
         var request = URLRequest(url: url, timeoutInterval: 30)
         if let authorization { request.setValue(authorization, forHTTPHeaderField: "Authorization") }
-        let data: Data, response: URLResponse
+        let file: URL, response: URLResponse
         let delegate = TaskRedirects(anyScheme: anyRedirect)
         do {
-            (data, response) = try await session.data(for: request, delegate: delegate)
+            (file, response) = try await session.download(for: request, delegate: delegate)
         } catch {
             if let status = delegate.refusedStatus {
                 return Attempt(reply: nil, status: status,
@@ -222,12 +227,13 @@ public final class RemoteHTTP: RemoteFetcher, @unchecked Sendable {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         if status >= 400 {
+            try? FileManager.default.removeItem(at: file)
             return Attempt(reply: nil, status: status,
                            error: RemoteFetchError(description: "Server returned HTTP response code: \(status) for URL: \(url)"),
                            url: response.url)
         }
         let type = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")
-        return Attempt(reply: RemoteReply(body: data, contentType: type), status: status,
+        return Attempt(reply: RemoteReply(file: file, contentType: type), status: status,
                        error: RemoteFetchError(description: ""), url: response.url)
     }
 }
