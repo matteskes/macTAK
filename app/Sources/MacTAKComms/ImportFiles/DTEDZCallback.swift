@@ -83,8 +83,7 @@ public final class DTEDZCallback: BeginImportListener, FileSortedListener, @unch
                 NSLog("DTEDZCallback: could not make: \(parent.path)")
             }
             do {
-                let data = try zip.contents(of: entry, limit: Self.entryLimit)
-                try data.write(to: newFile)
+                try zip.extract(entry, to: newFile, limit: Self.entryLimit)
             } catch {
                 // skip this file
                 NSLog("DTEDZCallback: error reading the entry: \(entry.name): \(error)")

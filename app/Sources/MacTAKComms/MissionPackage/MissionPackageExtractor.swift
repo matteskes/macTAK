@@ -343,8 +343,7 @@ enum MissionPackageExtractor {
     static func unzip(_ entry: ZipArchive.Entry, from zip: ZipArchive, to file: URL) throws {
         let parent = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        let data = try zip.contents(of: entry, limit: MissionPackageExtractorFactory.entryLimit)
-        try data.write(to: file)
+        try zip.extract(entry, to: file, limit: MissionPackageExtractorFactory.entryLimit)
     }
 }
 

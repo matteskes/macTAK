@@ -445,6 +445,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Zip archives are read from disk and their entries inflated into files
+  a chunk at a time (#359, part a). `ZipArchive` copied a whole archive
+  into memory, undoing the callers' mapped read, and a DTED or mission
+  package entry was inflated whole (up to 1 GiB) before it was written;
+  5.5's ZipFile reads from disk and streams each entry to its file. The
+  reader's header comment no longer claims it refuses overlapping
+  entries: it doesn't, and neither does ZipFile. `ImportParsingTests`
+  covers the new `extract`.
 - A CoT point's numbers are read as ATAK 5.5's `CotContentHandler` reads
   them, with Java's `Double.parseDouble` (#365). `" 1.5 "` and `"1.5d"`
   are now numbers, and `"nan"` and `"inf"` aren't. A `hae`, `ce` or `le`

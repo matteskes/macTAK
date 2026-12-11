@@ -90,6 +90,44 @@ final class ImportParsingTests: XCTestCase {
         XCTAssertThrowsError(try ZipArchive(data: Data("not a zip".utf8)))
     }
 
+    func testExtractsStoredAndDeflatedEntriesToFilesInChunks() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mactak-extract-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let big = Data((0..<((1 << 20) + 123)).map { UInt8(($0 * 7) & 0xff) })   // many 64 KiB chunks
+        var zip = ZipWriter()
+        zip.add("big.bin", big)
+        zip.add("raw.bin", big, deflate: false)
+        zip.add("empty.txt", Data())
+        let archive = try ZipArchive(data: zip.archive())
+        for entry in archive.entries {
+            let file = dir.appendingPathComponent(entry.name)
+            try Data("old".utf8).write(to: file)
+            try archive.extract(entry, to: file, limit: 2 << 20)
+            XCTAssertEqual(try Data(contentsOf: file), entry.name == "empty.txt" ? Data() : big, entry.name)
+        }
+    }
+
+    func testExtractRefusesTheCapALiarAndABadCRCAndLeavesNoFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mactak-extract-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var writer = ZipWriter()
+        writer.add("big.p12", Data(count: 4096))
+        writer.entries.append(.init(name: "liar.p12", data: Data(count: 1 << 18), declaredSize: 16))
+        writer.entries.append(.init(name: "crc.pref", data: Data("abc".utf8), crc: 1))
+        let archive = try ZipArchive(data: writer.archive())
+        let expected = ["big.p12 exceeds 4095 bytes", "liar.p12: inflated to more than 16 declared bytes",
+                        "crc.pref: CRC mismatch"]
+        for (entry, message) in zip(archive.entries, expected) {
+            let file = dir.appendingPathComponent(entry.name)
+            XCTAssertThrowsError(try archive.extract(entry, to: file, limit: 4095)) {
+                XCTAssertEqual(($0 as? ZipError)?.description, message)
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), entry.name)
+        }
+    }
+
     // MARK: - data packages
 
     func testResolvesServersAndTheirCertificates() throws {
