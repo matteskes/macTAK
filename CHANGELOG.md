@@ -453,6 +453,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   reader's header comment no longer claims it refuses overlapping
   entries: it doesn't, and neither does ZipFile. `ImportParsingTests`
   covers the new `extract`.
+- A remote import download goes to a file instead of memory (#360).
+  `RemoteHTTP` read the whole reply into memory before writing it, so a
+  large or endless reply from a remote resource or a KML network link
+  grew memory until the app was killed; 5.5 streams it to its file.
+  The reply now downloads to a temporary file that the downloader moves
+  into place. A connected TAK server's reply was already capped at
+  64 MiB by commo. `NetworkResourcesTests` covers it.
 - A CoT point's numbers are read as ATAK 5.5's `CotContentHandler` reads
   them, with Java's `Double.parseDouble` (#365). `" 1.5 "` and `"1.5d"`
   are now numbers, and `"nan"` and `"inf"` aren't. A `hae`, `ce` or `le`
@@ -565,6 +572,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- A CoT event's detail is kept at most 256 elements deep (#364).
+  Writing an event back out, comparing two and freeing one each
+  recurse once per level, so a received event nested a few thousand
+  levels deep (a few tens of KB, which a server stream or an imported
+  package can carry) crashed the app; ATAK 5.5 fails on it too.
+  Elements deeper than that are dropped with their subtree and
+  logged; the rest of the event is kept. No TAK client nests anywhere
+  near that deep. `CotModelTests` covers it.
 - A mission package can no longer write a shapefile outside its own
   directory (#363). The shapefile handler joined the package's zipEntry
   and each part's name parameter to the unzip directory unchecked, so a

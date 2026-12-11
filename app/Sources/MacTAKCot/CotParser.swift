@@ -10,6 +10,10 @@
 //   - an unreadable time, start or stale is now
 //   - only the first <detail> counts, and everything under it is kept as a
 //     tree, unknown elements included
+//   - not as the kernel: at most maxDetailDepth elements deep, <detail>
+//     itself included; anything deeper is dropped with its subtree, and the
+//     rest of the event is kept (#364). Writing, comparing and freeing a
+//     CotDetail recurse once per level, so an unbounded tree crashes.
 //   - type, how and version are trimmed as Java's String.trim() does, and
 //     an empty how is "m-g-g"
 //   - a leaf keeps its text (CDATA included), trimmed as String.trim()
@@ -65,6 +69,11 @@ private final class Reader: NSObject, XMLParserDelegate {
     private var details: [CotDetail] = []
     private var text = ""
     private var detailDone = false
+    /// How many elements deep a detail tree goes, <detail> itself included.
+    static let maxDetailDepth = 256
+    /// How deep inside an element too deep to keep the parser is, 0 when
+    /// it isn't in one.
+    private var dropping = 0
 
     init(now: Date) { self.now = now }
 
@@ -75,6 +84,11 @@ private final class Reader: NSObject, XMLParserDelegate {
         if depth == 1 {
             guard name == "event" else { return fail(parser, .notAnEvent(root: name)) }
             startEvent(parser, attributes)
+        } else if dropping > 0 || details.count >= Self.maxDetailDepth {
+            if dropping == 0, !details.isEmpty {
+                NSLog("CotParser: detail deeper than \(Self.maxDetailDepth) elements dropped")
+            }
+            if !details.isEmpty || dropping > 0 { dropping += 1 }
         } else if !details.isEmpty {
             details.append(detail(name, attributes))
         } else if depth == 2, name == "point" {
@@ -95,6 +109,11 @@ private final class Reader: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
         depth -= 1
+        if dropping > 0 {
+            dropping -= 1
+            text = ""
+            return
+        }
         guard var done = details.popLast() else { return }
         let trimmed = JavaNumber.trimmed(text)
         if done.children.isEmpty, !trimmed.isEmpty { done.innerText = trimmed }

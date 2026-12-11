@@ -371,6 +371,26 @@ final class NetworkResourcesTests: XCTestCase {
         w.resources.onShutDown()
     }
 
+    func testADownloadGoesToATemporaryFileAndAFailureLeavesNone() async throws {
+        let big = Data((0..<(3 << 20)).map { UInt8($0 & 0xff) })
+        server.route("/big", .init(contentType: "application/octet-stream", body: big))
+        server.route("/gone", .init(status: 404))
+        let http = RemoteHTTP(credentials: MemoryLogins())
+        let reply = try await http.get(server.url("/big"), anyRedirect: false)
+        XCTAssertEqual(try Data(contentsOf: reply.file), big)
+        try FileManager.default.removeItem(at: reply.file)
+
+        let tmp = FileManager.default.temporaryDirectory
+        let before = Set(try FileManager.default.contentsOfDirectory(atPath: tmp.path))
+        do {
+            _ = try await http.get(server.url("/gone"), anyRedirect: false)
+            XCTFail("a 404 is a failure")
+        } catch {}
+        let after = Set(try FileManager.default.contentsOfDirectory(atPath: tmp.path))
+        XCTAssertTrue(after.subtracting(before).filter { $0.hasPrefix("CFNetworkDownload") }.isEmpty,
+                      "the failed reply's file is deleted")
+    }
+
     // MARK: - basic auth
 
     func testALoginIsAskedOnceThenSaved() async throws {
@@ -381,7 +401,7 @@ final class NetworkResourcesTests: XCTestCase {
         let http = RemoteHTTP(credentials: logins)
         http.prompt = { _, status in await asked.add(status); return ("u", "p") }
         let reply = try await http.get(server.url("/secret"), anyRedirect: false)
-        XCTAssertEqual(String(decoding: reply.body, as: UTF8.self), "ok")
+        XCTAssertEqual(try String(contentsOf: reply.file, encoding: .utf8), "ok")
         let statuses = await asked.statuses
         XCTAssertEqual(statuses, [401])
         XCTAssertEqual(logins.credentials(host: "127.0.0.1")?.user, "u")
@@ -423,7 +443,7 @@ final class NetworkResourcesTests: XCTestCase {
         let http = RemoteHTTP(credentials: logins)
         http.prompt = { url, status in await asked.add(status, url); return ("u", "p") }
         let reply = try await http.get(server.url("/moved"), anyRedirect: false)
-        XCTAssertEqual(String(decoding: reply.body, as: UTF8.self), "ok")
+        XCTAssertEqual(try String(contentsOf: reply.file, encoding: .utf8), "ok")
         let urls = await asked.urls
         XCTAssertEqual(urls.map(\.absoluteString), [target])
         XCTAssertEqual(other.authorizations, [nil, good])

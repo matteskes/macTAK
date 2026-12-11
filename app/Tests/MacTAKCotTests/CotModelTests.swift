@@ -226,4 +226,62 @@ final class CotModelTests: XCTestCase {
         XCTAssertEqual(d["speed"], "0.0")
         XCTAssertEqual(d["course"], "0.0")
     }
+
+    /// How many elements deep a detail goes, following each element's last child.
+    private func depth(_ detail: CotDetail?) -> Int {
+        var n = 0
+        var cur = detail
+        while let d = cur { n += 1; cur = d.children.last }
+        return n
+    }
+
+    /// `levels` nested <n> elements under <detail>, after a <remarks>.
+    private func deep(_ levels: Int) -> String {
+        event("<point lat='1' lon='2'/><detail><remarks>r</remarks>"
+              + String(repeating: "<n a='1'>", count: levels) + "leaf"
+              + String(repeating: "</n>", count: levels) + "</detail>")
+    }
+
+    func testADeeplyNestedDetailIsCutAtTheCapAndDoesntCrash() throws {
+        let done = expectation(description: "the deep event on a 512 KB stack")
+        var parsed: (depth: Int, remarks: String?, xmlParsesBack: Bool, point: Double)?
+        let xml = deep(100_000)
+        let thread = Thread {
+            do {
+                let e = try CotEvent.parse(xml)
+                let again = try CotEvent.parse(xml)
+                let back = try CotEvent.parse(e.xml())
+                parsed = (self.depth(e.detail), e.detail?.child("remarks")?.innerText, back.detail == e.detail && e == again, e.point.lat)
+            } catch {
+                XCTFail("\(error)")
+            }
+            done.fulfill()
+        }
+        thread.stackSize = 512 * 1024
+        thread.start()
+        wait(for: [done], timeout: 60)
+        let result = try XCTUnwrap(parsed)
+        XCTAssertEqual(result.depth, 256, "<detail> and 255 levels under it")
+        XCTAssertEqual(result.remarks, "r", "what comes before the deep part is kept")
+        XCTAssertTrue(result.xmlParsesBack, "written out and compared without crashing")
+        XCTAssertEqual(result.point, 1)
+    }
+
+    func testADetailJustUnderTheCapIsKeptWhole() throws {
+        let e = try CotEvent.parse(deep(255))
+        XCTAssertEqual(depth(e.detail), 256)
+        var innermost = e.detail
+        while let next = innermost?.children.last { innermost = next }
+        XCTAssertEqual(innermost?.innerText, "leaf")
+        XCTAssertEqual(try CotEvent.parse(e.xml()).detail, e.detail, "xml() adds access, so only the detail is compared")
+    }
+
+    func testTheCapDropsOnlyTheTooDeepSubtree() throws {
+        let e = try CotEvent.parse(deep(256))
+        XCTAssertEqual(depth(e.detail), 256)
+        var innermost = e.detail
+        while let next = innermost?.children.last { innermost = next }
+        XCTAssertTrue(try XCTUnwrap(innermost).children.isEmpty)
+        XCTAssertNil(innermost?.innerText)
+    }
 }
