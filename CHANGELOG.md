@@ -445,6 +445,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Concurrent remote downloads from one host no longer race on its login
+  flags (#362). `RemoteHTTP.Domain`'s `requiresAuthorization` and
+  `authorizationFailed` were read and written by parallel `get` calls
+  with no lock; they now sit behind a `Mutex`. Behaviour is unchanged.
+  `NetworkResourcesTests` downloads from one host 16 times at once.
 - A data package's `.pref` files are read one at a time (#359, part b).
   `DataPackage` held every `.pref` entry in memory at once, up to
   16 MiB each with no total, and read a PKCS#12 file again for every
