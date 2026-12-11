@@ -557,6 +557,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- A mission package can no longer write a shapefile outside its own
+  directory (#363). The shapefile handler joined the package's zipEntry
+  and each part's name parameter to the unzip directory unchecked, so a
+  name like `../../x.dbf` wrote anywhere the user can write; 5.5 does
+  the same. A shapefile or part whose path leaves the package's
+  directory is now refused and logged, and the rest of the package
+  imports. `MissionPackageTests` covers both.
 - The magnetic model's coefficient readers refuse a malformed file
   (#352). The NOAA library vendored from the engine wrote past its arrays
   on an out-of-range degree or order, copied a long model name over the

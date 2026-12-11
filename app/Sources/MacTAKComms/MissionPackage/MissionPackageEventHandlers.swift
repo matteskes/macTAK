@@ -28,7 +28,9 @@
 // Not as 5.5: AttachmentManager.notifyAttachmentChange has nothing to tell
 // yet, as macTAK has no attachments view; and a path is sanitized only
 // under atak/, where 5.5's FileSystemUtils.sanitizeWithSpacesAndSlashes
-// passes Android's roots whole.
+// passes Android's roots whole. A shapefile or shapefile part whose path
+// would leave the package's directory is refused and logged (#363); 5.5
+// writes it wherever its path points.
 
 import Foundation
 
@@ -103,6 +105,9 @@ struct MissionPackageEventProcessor {
         let zipEntry = content.manifestUid.lowercased()
         guard zipEntry.hasSuffix(".shp") else { return false }
         let shpFile = unzipDir(manifest).appendingPathComponent(content.manifestUid)
+        guard MissionPackageExtractor.isInside(shpFile, unzipDir(manifest)) else {
+            throw ZipError("Shapefile path leaves the package's directory: \(content.manifestUid)")
+        }
         try MissionPackageExtractor.unzip(try entry(manifest, content, zip), from: zip, to: shpFile)
         manifest.contents[index].parameters.set(MissionPackageContent.parameterLocalPath, shpFile.path)
         let shpDir = shpFile.deletingLastPathComponent()
@@ -117,6 +122,10 @@ struct MissionPackageEventProcessor {
                 continue
             }
             let curFile = shpDir.appendingPathComponent(name)
+            guard MissionPackageExtractor.isInside(curFile, unzipDir(manifest)) else {
+                NSLog("MissionPackageEventProcessor: Shapefile part path leaves the package's directory: \(name)")
+                continue
+            }
             try MissionPackageExtractor.unzip(curEntry, from: zip, to: curFile)
             manifest.contents[i].parameters.set(MissionPackageContent.parameterLocalPath, curFile.path)
             unzipped.append(i)
