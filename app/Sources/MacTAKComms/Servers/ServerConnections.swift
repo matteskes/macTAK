@@ -221,12 +221,16 @@ public final class ServerConnections: ObservableObject {
     /// importServers, with their certificates, instead of addStream.
     private func loadPreferences(of package: DataPackage) {
         guard let preferences else { return }
-        for file in package.preferenceFiles {
-            do {
-                try preferences.loadSettings(file.data, name: file.name, type: .other)
-            } catch {
-                NSLog("ServerConnections: \(file.name)'s preferences didn't load: \(error)")
+        do {
+            try package.forEachPreferenceFile { name, data in
+                do {
+                    try preferences.loadSettings(data, name: name, type: .other)
+                } catch {
+                    NSLog("ServerConnections: \(name)'s preferences didn't load: \(error)")
+                }
             }
+        } catch {
+            NSLog("ServerConnections: a package's .pref files didn't read: \(error)")
         }
     }
 

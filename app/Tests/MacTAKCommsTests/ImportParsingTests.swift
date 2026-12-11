@@ -176,6 +176,38 @@ final class ImportParsingTests: XCTestCase {
         XCTAssertFalse(try DataPackage(data: zip.archive(), name: "p").servers[0].enabled)
     }
 
+    /// The .pref files are handed out one at a time, in package order, as
+    /// they are (#359).
+    func testHandsOutEachPreferenceFileInTurn() throws {
+        var zip = ZipWriter()
+        let first = Self.pref(streams: [["connectString": "h:8087:tcp"]])
+        let second = Self.pref(streams: [], app: ["locationCallsign": "X"])
+        zip.add("a/first.pref", first)
+        zip.add("certs/ca.p12", Data([1]))
+        zip.add("b/second.PREF", second)
+        let package = try DataPackage(data: zip.archive(), name: "p")
+        var seen: [(String, Data)] = []
+        try package.forEachPreferenceFile { seen.append(($0, $1)) }
+        XCTAssertEqual(seen.map(\.0), ["a/first.pref", "b/second.PREF"])
+        XCTAssertEqual(seen.map(\.1), [Data(first.utf8), Data(second.utf8)])
+        // The first .pref with an app_preferences block wins, and first.pref
+        // has an empty one, so no callsign.
+        XCTAssertNil(package.callsign)
+    }
+
+    /// Two servers that name one PKCS#12 file both get its bytes.
+    func testServersNamingOneCertificateShareIt() throws {
+        var zip = ZipWriter()
+        zip.add("a.pref", Self.pref(streams: [
+            ["connectString": "h:8089:ssl", "caLocation": "cert/ca.p12", "caPassword": "x"],
+            ["connectString": "h:8090:ssl", "caLocation": "cert/ca.p12", "caPassword": "y"],
+        ]))
+        zip.add("certs/ca.p12", Data([7, 7]))
+        let servers = try DataPackage(data: zip.archive(), name: "p").servers
+        XCTAssertEqual(servers.map { $0.truststore?.pkcs12 }, [Data([7, 7]), Data([7, 7])])
+        XCTAssertEqual(servers.map { $0.truststore?.password }, ["x", "y"])
+    }
+
     func testRefusesHostilePackages() throws {
         let streams = [["connectString": "h:8089:ssl", "caLocation": "cert/ca.p12", "caPassword": "x"]]
         let cases: [(String, (inout ZipWriter) -> Void, String)] = [
