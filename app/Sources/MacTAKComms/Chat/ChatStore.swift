@@ -68,8 +68,6 @@ public struct ChatGroup: Sendable, Equatable, Identifiable {
     }
 }
 
-public typealias ChatStoreError = SQLiteError
-
 public final class ChatStore {
     /// 5.5's toast when ChatDatabase.addChat or addGroup fails (chat_text14
     /// then clear_db_file), word for word.

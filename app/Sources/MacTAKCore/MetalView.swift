@@ -64,8 +64,11 @@ public final class MetalView: NSView {
         return (max(1, Int((bounds.width * s).rounded())), max(1, Int((bounds.height * s).rounded())))
     }
 
+    /// macOS's points per inch: a point is 1/72 inch.
+    static let pointsPerInch = 72.0
+
     /// The engine's dpi for this backing: 72 x the scale.
-    public var dpi: Double { 72.0 * Double(backingScale) }
+    public var dpi: Double { Self.pointsPerInch * Double(backingScale) }
 
     /// M3.3 Retina: drawableSize = points x backing scale, contentsScale =
     /// that scale, dpi = 72 x scale. The layer's drawableSize is the host's
@@ -81,7 +84,7 @@ public final class MetalView: NSView {
         metalLayer.drawableSize = CGSize(width: w, height: h)
         CATransaction.commit()
         log("backing \(w)x\(h) px @\(scale)x\(onBackingChange == nil ? " (before start)" : "")")
-        onBackingChange?(w, h, 72.0 * Double(scale))
+        onBackingChange?(w, h, Self.pointsPerInch * Double(scale))
     }
 
     public override func setFrameSize(_ newSize: NSSize) {

@@ -258,6 +258,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Clean-code audit leftovers: the unused `ChatStoreError` alias is gone,
+  `MeshConfig` takes the chat group from `ChatRoom.meshAddress` and
+  `meshPort` instead of repeating them, and `MetalView` names its 72
+  points per inch once. A garbled sentence in the entry on timing-free
+  comms tests is fixed. No behaviour change.
+
 - Java-millisecond conversions go through `Cot` (audit S6, S7, N9).
   `Cot.millisRoundedDown` and `Cot.date(millis:)` join `Cot.millis`,
   replacing hand-written conversions in the chat, map item, file info and
@@ -394,8 +400,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   on a peer's first interface up, which is often its TCP listener and
   not its mesh receiver; on a slow runner the one send went nowhere
   (`SelfReportingTests.testADetailChangeReachesAPeerAtOnce` failed on
-  PR #275's CI that way). Now the tests the client sends from resend
-  until the peer has it (`resend(_:_:until:_:)`, for a `Recorder`), and
+  PR #275's CI that way). Now the sending client resends until the peer
+  has it (`resend(_:_:until:_:)`, for a `Recorder`), and
   the SA test, where A's reporter sends once on attach and then not for
   30 s, waits until B listens on the mesh SA port first
   (`TwoClients.isListening(onPort:)`).
