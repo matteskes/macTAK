@@ -108,7 +108,7 @@ public enum NetworkLinks {
     /// to a new temporary file in `tmpDir`; nil when it isn't a zip or
     /// holds none.
     static func kmlFile(fromKMZ kmz: URL, tmpDir: URL) -> URL? {
-        guard let data = try? Data(contentsOf: kmz), let zip = try? ZipArchive(data: data),
+        guard let data = try? Data(contentsOf: kmz, options: .mappedIfSafe), let zip = try? ZipArchive(data: data),
               let entry = zip.entries.first(where: { !$0.isDirectory && $0.name.hasSuffix(".kml") }),
               let kml = try? zip.contents(of: entry, limit: 256 << 20) else { return nil }
         try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
@@ -120,7 +120,7 @@ public enum NetworkLinks {
 
     /// FileSystemUtils.isZip.
     static func isZip(_ file: URL) -> Bool {
-        guard let data = try? Data(contentsOf: file) else { return false }
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return false }
         return (try? ZipArchive(data: data)) != nil
     }
 

@@ -4,10 +4,13 @@
 // central directory and inflates entries with the Compression framework
 // (COMPRESSION_ZLIB is raw DEFLATE, zip's method 8). It refuses what a data
 // package never needs and a hostile one might use: zip64, encryption,
-// methods other than stored and deflate, entries that overlap the central
-// directory, and any entry past the caller's size cap. The cap holds against
-// the bytes actually inflated, not the size the header claims, and every
-// entry's CRC-32 is checked.
+// methods other than stored and deflate, and any entry past the caller's
+// size cap. Entries may overlap, as java.util.zip.ZipFile allows. The cap
+// holds against the bytes actually inflated, not the size the header
+// claims, and every entry's CRC-32 is checked. The archive is read where
+// it lies (the callers map the file), and `extract` inflates an entry into
+// a file a chunk at a time, as 5.5 copies a ZipFile stream to a
+// FileOutputStream (#359).
 
 import Compression
 import Foundation
@@ -28,8 +31,8 @@ struct ZipArchive {
         var isDirectory: Bool { name.hasSuffix("/") }
     }
 
-    /// The whole archive, read once: a data package is small, and the caller
-    /// caps the file before it gets here.
+    /// The archive: callers map the file (.mappedIfSafe), so it stays on
+    /// disk as ZipFile reads it, never copied whole (#359).
     let data: Data
     let entries: [Entry]
 
@@ -40,13 +43,12 @@ struct ZipArchive {
 
     init(data: Data) throws {
         self.data = data
-        let bytes = [UInt8](data)
-        guard let eocd = Self.findEndOfCentralDirectory(bytes) else {
+        guard let eocd = Self.findEndOfCentralDirectory(data) else {
             throw ZipError("not a zip archive (no end of central directory)")
         }
-        let disk = Self.u16(bytes, eocd + 4), cdDisk = Self.u16(bytes, eocd + 6)
-        let count = Int(Self.u16(bytes, eocd + 10))
-        let cdSize = Int(Self.u32(bytes, eocd + 12)), cdOffset = Int(Self.u32(bytes, eocd + 16))
+        let disk = Self.u16(data, eocd + 4), cdDisk = Self.u16(data, eocd + 6)
+        let count = Int(Self.u16(data, eocd + 10))
+        let cdSize = Int(Self.u32(data, eocd + 12)), cdOffset = Int(Self.u32(data, eocd + 16))
         guard disk == 0, cdDisk == 0 else { throw ZipError("multi-disk zip archives are not supported") }
         guard count != 0xFFFF, cdSize != 0xFFFF_FFFF, cdOffset != 0xFFFF_FFFF else {
             throw ZipError("zip64 archives are not supported")
@@ -56,15 +58,15 @@ struct ZipArchive {
         var entries: [Entry] = []
         var at = cdOffset
         for _ in 0..<count {
-            guard at + 46 <= cdOffset + cdSize, Self.u32(bytes, at) == Self.centralHeader else {
+            guard at + 46 <= cdOffset + cdSize, Self.u32(data, at) == Self.centralHeader else {
                 throw ZipError("malformed central directory")
             }
-            let flags = Self.u16(bytes, at + 8), method = Self.u16(bytes, at + 10)
-            let crc = Self.u32(bytes, at + 16)
-            let compressed = Self.u32(bytes, at + 20), size = Self.u32(bytes, at + 24)
-            let nameLength = Int(Self.u16(bytes, at + 28)), extraLength = Int(Self.u16(bytes, at + 30))
-            let commentLength = Int(Self.u16(bytes, at + 32))
-            let offset = Self.u32(bytes, at + 42)
+            let flags = Self.u16(data, at + 8), method = Self.u16(data, at + 10)
+            let crc = Self.u32(data, at + 16)
+            let compressed = Self.u32(data, at + 20), size = Self.u32(data, at + 24)
+            let nameLength = Int(Self.u16(data, at + 28)), extraLength = Int(Self.u16(data, at + 30))
+            let commentLength = Int(Self.u16(data, at + 32))
+            let offset = Self.u32(data, at + 42)
             let next = at + 46 + nameLength + extraLength + commentLength
             guard next <= cdOffset + cdSize else { throw ZipError("malformed central directory") }
             guard compressed != 0xFFFF_FFFF, size != 0xFFFF_FFFF, offset != 0xFFFF_FFFF else {
@@ -73,7 +75,8 @@ struct ZipArchive {
             // Names are UTF-8 when flagged (bit 11) and, in every package ATAK
             // writes, ASCII otherwise. A name that isn't valid UTF-8 is refused
             // rather than decoded lossily into something the checks never saw.
-            guard let name = String(bytes: bytes[(at + 46)..<(at + 46 + nameLength)], encoding: .utf8) else {
+            let nameStart = data.startIndex + at + 46
+            guard let name = String(data: data.subdata(in: nameStart..<(nameStart + nameLength)), encoding: .utf8) else {
                 throw ZipError("an entry name is not valid UTF-8")
             }
             if flags & 0x0001 != 0 { throw ZipError("encrypted entries are not supported: \(name)") }
@@ -86,26 +89,17 @@ struct ZipArchive {
 
     /// The entry's bytes, inflated, refused past `limit` bytes.
     func contents(of entry: Entry, limit: Int) throws -> Data {
-        let bytes = data
         guard entry.size <= limit else {
             throw ZipError("\(entry.name) exceeds \(limit) bytes")
         }
-        let header = entry.localHeaderOffset
-        guard header + 30 <= bytes.count, Self.u32(bytes, header) == Self.localHeader else {
-            throw ZipError("\(entry.name): malformed local header")
-        }
-        let start = header + 30 + Int(Self.u16(bytes, header + 26)) + Int(Self.u16(bytes, header + 28))
-        guard start + entry.compressedSize <= bytes.count else {
-            throw ZipError("\(entry.name) runs past the end of the archive")
-        }
-        let raw = bytes.subdata(in: (bytes.startIndex + start)..<(bytes.startIndex + start + entry.compressedSize))
+        let range = try compressedRange(of: entry)
         let out: Data
         switch entry.method {
         case Self.stored:
-            guard raw.count == entry.size else { throw ZipError("\(entry.name): stored size mismatch") }
-            out = raw
+            guard range.count == entry.size else { throw ZipError("\(entry.name): stored size mismatch") }
+            out = slice(range)
         case Self.deflated:
-            out = try Self.inflate(raw, expected: entry.size, name: entry.name)
+            out = try Self.inflate(data, range, expected: entry.size, name: entry.name)
         default:
             throw ZipError("\(entry.name): compression method \(entry.method) is not supported")
         }
@@ -113,31 +107,71 @@ struct ZipArchive {
         return out
     }
 
+    /// The entry inflated into `file`, replacing it, a chunk at a time, as
+    /// 5.5 copies a ZipFile stream to a FileOutputStream (#359): refused
+    /// past `limit` bytes, at a size other than its header's, or on a CRC
+    /// mismatch, and then no file is left.
+    func extract(_ entry: Entry, to file: URL, limit: Int) throws {
+        guard entry.size <= limit else {
+            throw ZipError("\(entry.name) exceeds \(limit) bytes")
+        }
+        let range = try compressedRange(of: entry)
+        let fm = FileManager.default
+        try? fm.removeItem(at: file)
+        guard fm.createFile(atPath: file.path, contents: nil) else {
+            throw ZipError("\(entry.name): cannot create \(file.path)")
+        }
+        var done = false
+        defer { if !done { try? fm.removeItem(at: file) } }
+        let out = try FileHandle(forWritingTo: file)
+        defer { try? out.close() }
+        var crc = UInt32.max, written = 0
+        func emit(_ chunk: Data) throws {
+            written += chunk.count
+            guard written <= entry.size else {
+                throw ZipError("\(entry.name): inflated to more than \(entry.size) declared bytes")
+            }
+            crc = Self.crc32(chunk, seed: crc)
+            try out.write(contentsOf: chunk)
+        }
+        switch entry.method {
+        case Self.stored:
+            guard range.count == entry.size else { throw ZipError("\(entry.name): stored size mismatch") }
+            var at = range.lowerBound
+            while at < range.upperBound {
+                let end = min(at + Self.chunk, range.upperBound)
+                try emit(slice(at..<end))
+                at = end
+            }
+        case Self.deflated:
+            if entry.size > 0 { try Self.inflate(data, range, name: entry.name, into: emit) }
+        default:
+            throw ZipError("\(entry.name): compression method \(entry.method) is not supported")
+        }
+        guard written == entry.size else {
+            throw ZipError("\(entry.name): inflated to \(written) of \(entry.size) declared bytes")
+        }
+        guard ~crc == entry.crc32 else { throw ZipError("\(entry.name): CRC mismatch") }
+        done = true
+    }
+
     /// The entry's first `count` bytes or fewer, inflated no further: what
     /// reading the start of a ZipFile stream gives (G4.2a's shapefile
     /// check). Unchecked: the CRC covers the whole entry.
     func prefix(of entry: Entry, count: Int) throws -> Data {
-        let header = entry.localHeaderOffset
-        guard header + 30 <= data.count, Self.u32(data, header) == Self.localHeader else {
-            throw ZipError("\(entry.name): malformed local header")
-        }
-        let start = header + 30 + Int(Self.u16(data, header + 26)) + Int(Self.u16(data, header + 28))
-        guard start + entry.compressedSize <= data.count else {
-            throw ZipError("\(entry.name) runs past the end of the archive")
-        }
-        let raw = data.subdata(in: (data.startIndex + start)..<(data.startIndex + start + entry.compressedSize))
+        let range = try compressedRange(of: entry)
         let wanted = min(count, entry.size)
         switch entry.method {
         case Self.stored:
-            return raw.prefix(wanted)
+            return slice(range.lowerBound..<(range.lowerBound + min(wanted, range.count)))
         case Self.deflated:
-            guard wanted > 0, !raw.isEmpty else { return Data() }
+            guard wanted > 0, !range.isEmpty else { return Data() }
             var out = Data(count: wanted)
             let written = out.withUnsafeMutableBytes { dst in
-                raw.withUnsafeBytes { src in
+                data.withUnsafeBytes { src in
                     compression_decode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, wanted,
-                                              src.bindMemory(to: UInt8.self).baseAddress!, raw.count,
-                                              nil, COMPRESSION_ZLIB)
+                                              src.bindMemory(to: UInt8.self).baseAddress! + range.lowerBound,
+                                              range.count, nil, COMPRESSION_ZLIB)
                 }
             }
             return out.prefix(written)
@@ -146,18 +180,38 @@ struct ZipArchive {
         }
     }
 
+    /// Where the entry's compressed bytes lie in `data`, from its local header.
+    private func compressedRange(of entry: Entry) throws -> Range<Int> {
+        let header = entry.localHeaderOffset
+        guard header + 30 <= data.count, Self.u32(data, header) == Self.localHeader else {
+            throw ZipError("\(entry.name): malformed local header")
+        }
+        let start = header + 30 + Int(Self.u16(data, header + 26)) + Int(Self.u16(data, header + 28))
+        guard start + entry.compressedSize <= data.count else {
+            throw ZipError("\(entry.name) runs past the end of the archive")
+        }
+        return start..<(start + entry.compressedSize)
+    }
+
+    /// A copy of `data`'s bytes at `range` (offsets from its start).
+    private func slice(_ range: Range<Int>) -> Data {
+        data.subdata(in: (data.startIndex + range.lowerBound)..<(data.startIndex + range.upperBound))
+    }
+
     // MARK: - details
+
+    private static let chunk = 1 << 16
 
     /// Inflates into a buffer one byte larger than the declared size, so an
     /// entry that lies about its size fills the extra byte and is refused.
-    private static func inflate(_ raw: Data, expected: Int, name: String) throws -> Data {
+    private static func inflate(_ data: Data, _ range: Range<Int>, expected: Int, name: String) throws -> Data {
         if expected == 0 { return Data() }
         var out = Data(count: expected + 1)
         let written = out.withUnsafeMutableBytes { dst in
-            raw.withUnsafeBytes { src in
+            data.withUnsafeBytes { src in
                 compression_decode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, expected + 1,
-                                          src.bindMemory(to: UInt8.self).baseAddress!, raw.count,
-                                          nil, COMPRESSION_ZLIB)
+                                          src.bindMemory(to: UInt8.self).baseAddress! + range.lowerBound,
+                                          range.count, nil, COMPRESSION_ZLIB)
             }
         }
         guard written == expected else {
@@ -166,7 +220,40 @@ struct ZipArchive {
         return out.prefix(expected)
     }
 
-    private static func findEndOfCentralDirectory(_ b: [UInt8]) -> Int? {
+    /// Inflates `data`'s bytes at `range` a chunk at a time (compression_stream),
+    /// handing each chunk to `emit`.
+    private static func inflate(_ data: Data, _ range: Range<Int>, name: String,
+                                into emit: (Data) throws -> Void) throws {
+        let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
+        defer { stream.deallocate() }
+        guard compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+            throw ZipError("\(name): cannot inflate")
+        }
+        defer { compression_stream_destroy(stream) }
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: chunk)
+        defer { buffer.deallocate() }
+        try data.withUnsafeBytes { (all: UnsafeRawBufferPointer) in
+            stream.pointee.src_ptr = UnsafePointer(all.bindMemory(to: UInt8.self).baseAddress! + range.lowerBound)
+            stream.pointee.src_size = range.count
+            while true {
+                stream.pointee.dst_ptr = buffer
+                stream.pointee.dst_size = chunk
+                let status = compression_stream_process(stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                let produced = chunk - stream.pointee.dst_size
+                if produced > 0 { try emit(Data(bytes: buffer, count: produced)) }
+                switch status {
+                case COMPRESSION_STATUS_END:
+                    return
+                case COMPRESSION_STATUS_OK where produced > 0:
+                    continue
+                default:
+                    throw ZipError("\(name): malformed deflate data")
+                }
+            }
+        }
+    }
+
+    private static func findEndOfCentralDirectory(_ b: Data) -> Int? {
         guard b.count >= 22 else { return nil }
         let lowest = max(0, b.count - 22 - 0xFFFF)   // the comment is at most 64 KiB
         var at = b.count - 22
@@ -177,8 +264,6 @@ struct ZipArchive {
         return nil
     }
 
-    private static func u16(_ b: [UInt8], _ at: Int) -> UInt16 { UInt16(b[at]) | UInt16(b[at + 1]) << 8 }
-    private static func u32(_ b: [UInt8], _ at: Int) -> UInt32 { UInt32(u16(b, at)) | UInt32(u16(b, at + 2)) << 16 }
     private static func u16(_ d: Data, _ at: Int) -> UInt16 {
         UInt16(d[d.startIndex + at]) | UInt16(d[d.startIndex + at + 1]) << 8
     }
