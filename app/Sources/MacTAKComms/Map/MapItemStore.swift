@@ -14,6 +14,7 @@
 // a temporary file. It is used from the main actor only.
 
 import Foundation
+import MacTAKCot
 
 /// One kept item.
 public struct StoredMapItem: Sendable, Equatable {
@@ -56,7 +57,7 @@ public final class MapItemStore {
             ON CONFLICT(uid) DO UPDATE SET type = excluded.type, event = excluded.event,
               visible = excluded.visible, lastUpdateTime = excluded.lastUpdateTime, queryOrder = excluded.queryOrder
             """, [item.uid, item.type, item.event, item.visible ? 1 : 0,
-                  Int64((item.lastUpdateTime.timeIntervalSince1970 * 1000).rounded()), Self.queryOrder(item.type)])
+                  Cot.millis(item.lastUpdateTime), Self.queryOrder(item.type)])
     }
 
     public func remove(uid: String) throws {
@@ -71,7 +72,7 @@ public final class MapItemStore {
                      []) { row in
             out.append(StoredMapItem(uid: row.text(0), type: row.text(1), event: row.text(2),
                                      visible: row.int(3) != 0,
-                                     lastUpdateTime: Date(timeIntervalSince1970: TimeInterval(row.int(4)) / 1000)))
+                                     lastUpdateTime: Cot.date(millis: row.int(4))))
         }
         return out
     }

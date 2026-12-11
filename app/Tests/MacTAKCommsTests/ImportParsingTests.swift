@@ -247,6 +247,27 @@ final class ImportParsingTests: XCTestCase {
         }
     }
 
+    /// #361: the 128 MiB cap measures the file read, also through a symlink
+    /// (whose own size is a few bytes). The big file is sparse: no disk used.
+    func testThePackageCapMeasuresASymlinksTarget() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let big = dir.appendingPathComponent("big.zip")
+        XCTAssertTrue(FileManager.default.createFile(atPath: big.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: big)
+        try handle.truncate(atOffset: UInt64(DataPackage.maxPackageBytes) + 1)
+        try handle.close()
+        let link = dir.appendingPathComponent("link.zip")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: big)
+
+        for (url, name) in [(big, "big.zip"), (link, "link.zip")] {
+            XCTAssertThrowsError(try DataPackage.open(url), name) {
+                XCTAssertEqual("\($0)", "\(name) exceeds \(DataPackage.maxPackageBytes) bytes", name)
+            }
+        }
+    }
+
     // MARK: - helpers
 
     /// A .pref as ATAK writes one: cot_streams entries indexed from 0, and

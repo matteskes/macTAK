@@ -32,7 +32,7 @@ public enum ChatRoom {
     public static let meshAddress = "224.10.10.1"
     public static let meshPort = 17012
     /// How long a chat event or receipt is valid: a day.
-    public static let staleInterval: TimeInterval = 24 * 60 * 60
+    public static let staleSeconds: TimeInterval = 24 * 60 * 60
 }
 
 /// A message's delivery status (ChatLine.Status). The order is 5.5's
@@ -208,7 +208,7 @@ enum ChatEvent {
 
     static func event(uid: String, type: String, how: String, sender: ChatSender, at now: Date,
                       detail: CotDetail) -> CotEvent {
-        var e = CotEvent(uid: uid, type: type, time: now, stale: now.addingTimeInterval(ChatRoom.staleInterval),
+        var e = CotEvent(uid: uid, type: type, time: now, stale: now.addingTimeInterval(ChatRoom.staleSeconds),
                          how: how, point: CotPoint(mapPoint: sender.point), detail: detail)
         e.access = Cot.undefinedAccess
         return e
