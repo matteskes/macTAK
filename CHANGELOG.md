@@ -557,6 +557,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- A CoT event's detail is kept at most 256 elements deep (#364).
+  Writing an event back out, comparing two and freeing one each
+  recurse once per level, so a received event nested a few thousand
+  levels deep (a few tens of KB, which a server stream or an imported
+  package can carry) crashed the app; ATAK 5.5 fails on it too.
+  Elements deeper than that are dropped with their subtree and
+  logged; the rest of the event is kept. No TAK client nests anywhere
+  near that deep. `CotModelTests` covers it.
 - A mission package can no longer write a shapefile outside its own
   directory (#363). The shapefile handler joined the package's zipEntry
   and each part's name parameter to the unzip directory unchecked, so a
