@@ -45,6 +45,13 @@ public enum Cot {
     /// getMilliseconds), for arithmetic 5.5 does in whole milliseconds.
     public static func millis(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
 
+    /// A time as System.currentTimeMillis and File.lastModified give it:
+    /// whole milliseconds since 1970, rounded down.
+    public static func millisRoundedDown(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
+
+    /// Java's milliseconds since 1970 as a Date.
+    public static func date(millis: Int64) -> Date { Date(timeIntervalSince1970: TimeInterval(millis) / 1000) }
+
     /// A number as a plain decimal (no exponent), as CoT parsers expect.
     public static func number(_ value: Double) -> String {
         guard value.isFinite else { return "0.0" }

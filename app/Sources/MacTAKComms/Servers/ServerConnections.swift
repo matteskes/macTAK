@@ -115,9 +115,8 @@ public final class ServerConnections: ObservableObject {
         let locate = { [mapLocator] (pick: MapPick) in mapLocator.locate(pick) }
         // setAuthorInformation: production_time is a CoordinatedTime, milliseconds
         let author: (Date) -> Author = { now in
-            let ms = (now.timeIntervalSince1970 * 1000).rounded(.down) / 1000
-            return Author(uid: me.details.uid, type: me.details.unitType, callsign: me.details.callsign,
-                          time: Date(timeIntervalSince1970: ms))
+            Author(uid: me.details.uid, type: me.details.unitType, callsign: me.details.callsign,
+                   time: Cot.date(millis: Cot.millisRoundedDown(now)))
         }
         pointDropper = PointDropper(
             markers: markers, locate: locate, author: author,

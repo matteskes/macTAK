@@ -21,6 +21,7 @@
 
 import AppKit
 import MacTAKComms
+import MacTAKCot
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -297,12 +298,9 @@ struct AddEditResourceView: View {
 
     /// getModifiedDate: "dd MMM yyyy HH:mm:ss", GMT.
     private func updated(_ r: RemoteResource) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "dd MMM yyyy HH:mm:ss"
-        f.timeZone = TimeZone(identifier: "GMT")
-        if r.lastRefreshed > 0 { return f.string(from: Date(timeIntervalSince1970: Double(r.lastRefreshed) / 1000)) }
+        if r.lastRefreshed > 0 { return TimeFormats.full.string(from: Cot.date(millis: r.lastRefreshed)) }
         if let path = r.localPath, let date = try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date {
-            return f.string(from: date)
+            return TimeFormats.full.string(from: date)
         }
         return ""
     }

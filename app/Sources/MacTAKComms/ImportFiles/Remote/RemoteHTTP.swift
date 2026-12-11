@@ -29,6 +29,7 @@
 // fails the download, as any other connection failure does.
 
 import Foundation
+import Synchronization
 
 /// A GET's result: the body, in a temporary file the caller moves or
 /// deletes, and the reply's Content-Type.
@@ -118,10 +119,18 @@ public final class RemoteHTTP: RemoteFetcher, @unchecked Sendable {
 
     // MARK: - basic auth
 
-    /// One host's state (AtakAuthenticationHandlerHTTP.Domain).
-    final class Domain: @unchecked Sendable {
-        var requiresAuthorization = false
-        var authorizationFailed = false
+    /// One host's state (AtakAuthenticationHandlerHTTP.Domain). Concurrent
+    /// gets to one host share it, so its flags are behind a lock (#362).
+    final class Domain: Sendable {
+        private let flags = Mutex((requiresAuthorization: false, authorizationFailed: false))
+        var requiresAuthorization: Bool {
+            get { flags.withLock { $0.requiresAuthorization } }
+            set { flags.withLock { $0.requiresAuthorization = newValue } }
+        }
+        var authorizationFailed: Bool {
+            get { flags.withLock { $0.authorizationFailed } }
+            set { flags.withLock { $0.authorizationFailed = newValue } }
+        }
         /// synchronized (domain): one login at a time.
         let gate = AsyncGate()
     }
