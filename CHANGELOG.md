@@ -258,6 +258,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The Overlay Manager's model moves into MacTAKComms (audit S5), behind
+  `OverlayManagerHost`, the app's side (the map's view, goTo, the point
+  and route editors, the Data Packages dialogs), and gains tests: a
+  row's title, a click's select and go-to, Multi-Select's Delete, and
+  the distance sort's reference point. No behaviour change.
+
 - The G4 plan gains the rest of ATAK 5.5's elevation (`docs/roadmap.md`,
   `dev/g4/NOTES.md`). G4.4c is DTED streaming: missing level 0 cells
   under the view downloaded from the elevation server, 5.5's two
