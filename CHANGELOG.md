@@ -445,6 +445,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Concurrent remote downloads from one host no longer race on its login
+  flags (#362). `RemoteHTTP.Domain`'s `requiresAuthorization` and
+  `authorizationFailed` were read and written by parallel `get` calls
+  with no lock; they now sit behind a `Mutex`. Behaviour is unchanged.
+  `NetworkResourcesTests` downloads from one host 16 times at once.
 - Zip archives are read from disk and their entries inflated into files
   a chunk at a time (#359, part a). `ZipArchive` copied a whole archive
   into memory, undoing the callers' mapped read, and a DTED or mission

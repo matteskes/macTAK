@@ -416,6 +416,30 @@ final class NetworkResourcesTests: XCTestCase {
         XCTAssertEqual(none, [])
     }
 
+    /// #362: concurrent downloads from one host share its Domain, and all
+    /// succeed. Run with --sanitize=thread, it showed the flags' race.
+    func testConcurrentDownloadsFromOneHostAllSucceed() async throws {
+        let good = RemoteHTTP.encode("u", "p")
+        server.route("/open", .init(contentType: "text/plain", body: Data("open".utf8)))
+        server.route("/secret", .init(contentType: "text/plain", body: Data("ok".utf8), authorization: good))
+        let logins = MemoryLogins()
+        logins.save(host: "127.0.0.1", user: "u", password: "p")
+        let http = RemoteHTTP(credentials: logins)
+        http.prompt = { _, _ in nil }
+        let bodies = try await withThrowingTaskGroup(of: String.self) { group in
+            for i in 0..<16 {
+                let path = i.isMultiple(of: 2) ? "/open" : "/secret"
+                group.addTask {
+                    let reply = try await http.get(self.server.url(path), anyRedirect: false)
+                    defer { try? FileManager.default.removeItem(at: reply.file) }
+                    return try String(contentsOf: reply.file, encoding: .utf8)
+                }
+            }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        XCTAssertEqual(bodies.sorted(), Array(repeating: "ok", count: 8) + Array(repeating: "open", count: 8))
+    }
+
     func testThreeWrongLoginsFail() async throws {
         server.route("/secret", .init(body: Data("ok".utf8), authorization: RemoteHTTP.encode("u", "p")))
         let http = RemoteHTTP(credentials: MemoryLogins())
