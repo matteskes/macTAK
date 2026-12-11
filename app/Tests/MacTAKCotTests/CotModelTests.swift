@@ -43,6 +43,32 @@ final class CotModelTests: XCTestCase {
         XCTAssertEqual(nan.point.ce, CotPoint.unknown)
     }
 
+    // #365: the kernel reads point attributes with Double.parseDouble.
+
+    func testReadsPointNumbersAsJavasParseDouble() throws {
+        let java = try CotEvent.parse(event("<point lat=' 1.5 ' lon='2.5d' hae='3f' ce=' 4 ' le='5D'/>"))
+        XCTAssertEqual(java.point, CotPoint(lat: 1.5, lon: 2.5, hae: 3, ce: 4, le: 5))
+        let lowercaseNaN = try CotEvent.parse(event("<point lat='1' lon='2' hae='nan' ce='inf' le='infinity'/>"))
+        XCTAssertEqual(lowercaseNaN.point, CotPoint(lat: 1, lon: 2), "Java refuses these, so they fall back to unknown")
+    }
+
+    func testRefusesALatOrLonJavaCannotParse() {
+        for bad in ["nan", "inf", "-infinity", "INF"] {
+            XCTAssertThrowsError(try CotEvent.parse(event("<point lat='\(bad)' lon='1'/>")), bad) {
+                XCTAssertEqual($0 as? CotParseError, .missing("point lat"))
+            }
+            XCTAssertThrowsError(try CotEvent.parse(event("<point lat='1' lon='\(bad)'/>")), bad) {
+                XCTAssertEqual($0 as? CotParseError, .missing("point lon"))
+            }
+        }
+    }
+
+    func testANaNLatParsesButLeavesTheEventInvalid() throws {
+        let nan = try CotEvent.parse(event("<point lat='NaN' lon='2'/>"))
+        XCTAssertTrue(nan.point.lat.isNaN)
+        XCTAssertFalse(nan.isValid)
+    }
+
     // d: the kernel's CotPoint.isInvalid on the CoT side, and the map side's
     // GeoPoint.isAltitudeValid range on top (validAltitude).
 

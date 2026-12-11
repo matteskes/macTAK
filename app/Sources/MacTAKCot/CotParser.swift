@@ -106,10 +106,13 @@ private final class Reader: NSObject, XMLParserDelegate {
         event = e
     }
 
+    /// The kernel's _doubleOrThrow for lat and lon, _doubleOrFallback for
+    /// hae, ce and le: both read with Double.parseDouble's rules, so
+    /// " 1.5 " and "1.5d" are numbers and "nan" and "inf" aren't.
     private func startPoint(_ parser: XMLParser, _ a: [String: String]) {
-        guard let lat = a["lat"].flatMap(Double.init) else { return fail(parser, .missing("point lat")) }
-        guard let lon = a["lon"].flatMap(Double.init) else { return fail(parser, .missing("point lon")) }
-        func optional(_ key: String) -> Double { a[key].flatMap(Double.init) ?? CotPoint.unknown }
+        guard let lat = a["lat"].flatMap(JavaNumber.parseDouble) else { return fail(parser, .missing("point lat")) }
+        guard let lon = a["lon"].flatMap(JavaNumber.parseDouble) else { return fail(parser, .missing("point lon")) }
+        func optional(_ key: String) -> Double { a[key].flatMap(JavaNumber.parseDouble) ?? CotPoint.unknown }
         event?.point = CotPoint(lat: lat, lon: lon, hae: optional("hae"), ce: optional("ce"), le: optional("le"))
     }
 
