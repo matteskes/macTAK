@@ -445,6 +445,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A data package's 128 MiB size cap now measures the file that is read
+  (#361). `DataPackage.open` took the size of a symlink itself, a few
+  bytes, so a link to a larger file passed the cap; it now resolves the
+  link first and checks the bytes read as well. `ImportParsingTests`
+  opens a sparse file over the cap directly and through a link.
+
 - Concurrent remote downloads from one host no longer race on its login
   flags (#362). `RemoteHTTP.Domain`'s `requiresAuthorization` and
   `authorizationFailed` were read and written by parallel `get` calls
