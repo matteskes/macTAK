@@ -7,6 +7,7 @@
 // port 4242, multicast TTL 64, multicast loopback off.
 
 import Foundation
+import MacTAKCot
 
 public struct MeshConfig: Codable, Equatable, Sendable {
     /// A multicast group and the UDP port it is sent to.
@@ -42,6 +43,6 @@ public struct MeshConfig: Codable, Equatable, Sendable {
 
     public static let atak = MeshConfig(
         sa: Group(address: "239.2.3.1", port: 6969),
-        chat: Group(address: "224.10.10.1", port: 17012),
+        chat: Group(address: ChatRoom.meshAddress, port: ChatRoom.meshPort),
         udpPort: 4242, tcpPort: 4242, ttl: 64, loopback: false)
 }
