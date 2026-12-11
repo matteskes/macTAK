@@ -445,6 +445,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A data package's `.pref` files are read one at a time (#359, part b).
+  `DataPackage` held every `.pref` entry in memory at once, up to
+  16 MiB each with no total, and read a PKCS#12 file again for every
+  server that named it, so a small zip whose entries share their data
+  could make it hold gigabytes. It now parses the `.pref` files in turn
+  and hands them to PreferenceControl one at a time
+  (`forEachPreferenceFile`), reads each PKCS#12 file once, and maps the
+  package file instead of copying it. `ImportParsingTests` covers both.
 - Zip archives are read from disk and their entries inflated into files
   a chunk at a time (#359, part a). `ZipArchive` copied a whole archive
   into memory, undoing the callers' mapped read, and a DTED or mission

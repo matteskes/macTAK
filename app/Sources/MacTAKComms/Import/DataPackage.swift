@@ -65,9 +65,10 @@ public struct DataPackage: Sendable {
     public let servers: [Server]
     /// app_preferences' locationCallsign, when the package sets one.
     public let callsign: String?
-    /// The package's .pref files as they are, by entry name, for
-    /// PreferenceControl (G5, #310).
-    public let preferenceFiles: [(name: String, data: Data)]
+    /// The zip and its .pref entries, kept so the .pref files can be read
+    /// one at a time (#359): only one is in memory at once.
+    private let zip: ZipArchive
+    private let preferenceEntries: [ZipArchive.Entry]
 
     static let maxPackageBytes = 128 << 20
     static let maxPreferenceBytes = 16 << 20
@@ -79,7 +80,7 @@ public struct DataPackage: Sendable {
         guard size <= maxPackageBytes else {
             throw ImportError("\(url.lastPathComponent) exceeds \(maxPackageBytes) bytes")
         }
-        return try DataPackage(data: Data(contentsOf: url), name: url.lastPathComponent)
+        return try DataPackage(data: Data(contentsOf: url, options: .mappedIfSafe), name: url.lastPathComponent)
     }
 
     /// `requireServer`: a server connection package must configure one; a
@@ -90,19 +91,31 @@ public struct DataPackage: Sendable {
         let files = zip.entries.filter { !$0.isDirectory }
         for entry in files { try Self.checkEntryName(entry.name) }
 
-        let preferenceFiles = try files.filter { $0.name.lowercased().hasSuffix(".pref") }.map { entry in
-            (name: entry.name, data: try Self.read(zip, entry, limit: Self.maxPreferenceBytes))
+        let preferenceEntries = files.filter { $0.name.lowercased().hasSuffix(".pref") }
+        guard !preferenceEntries.isEmpty || !requireServer else { throw ImportError("\(name) has no .pref file") }
+        /// Each .pref parsed in turn, so only one is in memory at a time.
+        func eachPreference(_ body: (PreferenceFile) throws -> Bool) throws {
+            for entry in preferenceEntries {
+                let data = try Self.read(zip, entry, limit: Self.maxPreferenceBytes)
+                guard try body(PreferenceFile(data: data, name: entry.name)) else { return }
+            }
         }
-        let prefs = try preferenceFiles.map { try PreferenceFile(data: $0.data, name: $0.name) }
-        guard !prefs.isEmpty || !requireServer else { throw ImportError("\(name) has no .pref file") }
 
         let certificates = try CertificateFiles(zip: zip, files: files)
-        let defaults = prefs.lazy.compactMap { pref in Self.appPreferences.lazy.compactMap(pref.block(named:)).first }.first
+        var defaults: PreferenceFile.Block?
+        try eachPreference { pref in
+            if let found = Self.appPreferences.lazy.compactMap(pref.block(named:)).first {
+                defaults = found
+                return false
+            }
+            return true
+        }
         let defaultTruststore = try certificates.resolve(defaults?.entries, "caLocation", "caPassword")
         let defaultClient = try certificates.resolve(defaults?.entries, "certificateLocation", "clientPassword")
 
         var servers: [Server] = []
-        for streams in prefs.compactMap({ $0.block(named: "cot_streams") }) {
+        try eachPreference { pref in
+            guard let streams = pref.block(named: "cot_streams") else { return true }
             let e = streams.entries
             guard let count = e["count"].flatMap(Int.init), (0...64).contains(count) else {
                 throw ImportError("cot_streams has no usable count")
@@ -123,21 +136,33 @@ public struct DataPackage: Sendable {
                     clientCertificate: try certificates.resolve(e, "certificateLocation\(j)", "clientPassword\(j)")
                         ?? defaultClient))
             }
+            return true
         }
         guard !servers.isEmpty || !requireServer else {
             throw ImportError("\(name) configures no server (no cot_streams connection)")
         }
         self.servers = servers
-        self.preferenceFiles = preferenceFiles
+        self.zip = zip
+        self.preferenceEntries = preferenceEntries
         callsign = defaults?.entries["locationCallsign"].flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The package's .pref files as they are, in package order, for
+    /// PreferenceControl (G5, #310): each is read when `body` gets it, so
+    /// only one is in memory at a time.
+    public func forEachPreferenceFile(_ body: (_ name: String, _ data: Data) -> Void) throws {
+        for entry in preferenceEntries {
+            body(entry.name, try Self.read(zip, entry, limit: Self.maxPreferenceBytes))
+        }
     }
 
     // MARK: - details
 
     /// The package's PKCS#12 files by basename, read once each.
-    private struct CertificateFiles {
+    private final class CertificateFiles {
         private let zip: ZipArchive
         private let byBaseName: [String: ZipArchive.Entry]
+        private var read: [String: Data] = [:]
 
         init(zip: ZipArchive, files: [ZipArchive.Entry]) throws {
             self.zip = zip
@@ -162,8 +187,11 @@ public struct DataPackage: Sendable {
             guard let entry = byBaseName[base.lowercased()] else {
                 throw ImportError("\(location) names \(path), which isn't in the package")
             }
+            let key = base.lowercased()
+            let pkcs12 = try read[key] ?? DataPackage.read(zip, entry, limit: DataPackage.maxCertificateBytes)
+            read[key] = pkcs12
             return Certificate(fileName: base,
-                               pkcs12: try DataPackage.read(zip, entry, limit: DataPackage.maxCertificateBytes),
+                               pkcs12: pkcs12,
                                password: entries?[password].flatMap { $0.isEmpty ? nil : $0 })
         }
     }
