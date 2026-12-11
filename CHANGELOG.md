@@ -557,6 +557,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- A CoT event's detail is kept at most 256 elements deep (#364).
+  Writing an event back out, comparing two and freeing one each
+  recurse once per level, so a received event nested a few thousand
+  levels deep (a few tens of KB, which a server stream or an imported
+  package can carry) crashed the app; ATAK 5.5 fails on it too.
+  Elements deeper than that are dropped with their subtree and
+  logged; the rest of the event is kept. No TAK client nests anywhere
+  near that deep. `CotModelTests` covers it.
 - The magnetic model's coefficient readers refuse a malformed file
   (#352). The NOAA library vendored from the engine wrote past its arrays
   on an out-of-range degree or order, copied a long model name over the
