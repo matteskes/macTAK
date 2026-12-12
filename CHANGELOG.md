@@ -473,6 +473,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The engine, commo, curl, ngtcp2, microhttpd and GDAL's Java bridge
+  are built for macOS 27.0, the supported floor, not for the build
+  machine's macOS: their scripts export `MACOSX_DEPLOYMENT_TARGET`, as
+  `dev/deps/build-deps.sh` does. The app link no longer warns that
+  libcommoncommo was built for 27.2. The engine's link line drops
+  duplicate libraries, and `fetch-angle.sh` removes ANGLE's vendor
+  signature before rewriting its install name, so neither warns.
+
 - Two Swift concurrency warnings in the app build are gone. The
   password field's Show toggle (`NetworkResourcesUI.swift`) is main-actor
   isolated, as the AppKit controls it flips are, and `AppleGeocoder`

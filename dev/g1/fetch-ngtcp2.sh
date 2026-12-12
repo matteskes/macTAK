@@ -15,6 +15,8 @@
 # needs: brew openssl@3 (≥ 3.5, for SSL_set_quic_tls_cbs), pkg-config, curl
 set -euo pipefail
 
+export MACOSX_DEPLOYMENT_TARGET=27.0   # the supported floor (as dev/deps/build-deps.sh)
+
 G1="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # <repo>/dev/g1
 WORK="$G1/build-ngtcp2/src"
 PREFIX="$G1/build-ngtcp2/prefix"
@@ -41,7 +43,7 @@ openssl_version="$(PKG_CONFIG_PATH="$OPENSSL/lib/pkgconfig" pkg-config --modvers
 python3 -I "$G1/../deps/brew-pins.py" --formula libngtcp2 "$VERSION" "$SHA256" dev/g1/fetch-ngtcp2.sh \
   || die "Homebrew's libngtcp2 moved past this pin (above)"
 
-if [[ -f "$PREFIX/lib/libngtcp2_crypto_ossl.a" && -f "$PREFIX/.version-$VERSION" ]]; then
+if [[ -f "$PREFIX/lib/libngtcp2_crypto_ossl.a" && -f "$PREFIX/.version-$VERSION-macos$MACOSX_DEPLOYMENT_TARGET" ]]; then
   log "ngtcp2 $VERSION already built in $PREFIX"
   exit 0
 fi
@@ -68,5 +70,5 @@ make -C "$WORK/ngtcp2-$VERSION" -j"$(sysctl -n hw.ncpu)" install >"$WORK/build.l
 [[ -f "$PREFIX/lib/libngtcp2.a" && -f "$PREFIX/lib/libngtcp2_crypto_ossl.a" \
    && -f "$PREFIX/include/ngtcp2/ngtcp2_crypto_ossl.h" ]] \
   || die "the ossl backend was not built (configure did not find OpenSSL's QUIC API?)"
-touch "$PREFIX/.version-$VERSION"
+touch "$PREFIX/.version-$VERSION-macos$MACOSX_DEPLOYMENT_TARGET"
 log "PASS: ngtcp2 $VERSION + crypto_ossl (openssl@3 $openssl_version) in $PREFIX"

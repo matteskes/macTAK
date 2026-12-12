@@ -28,6 +28,8 @@
 # Usage: dev/g2/fetch-gdal-java.sh [dest-dir]
 set -euo pipefail
 
+export MACOSX_DEPLOYMENT_TARGET=27.0   # the supported floor (as dev/deps/build-deps.sh)
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # <repo>/dev/g2
 ROOT="$(cd "$HERE/../.." && pwd)"
 DEST="${1:-$HERE/gdal-java-dist}"

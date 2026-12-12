@@ -35,6 +35,8 @@
 # well under a minute at -j$(hw.ncpu), plus ngtcp2 once.
 set -euo pipefail
 
+export MACOSX_DEPLOYMENT_TARGET=27.0   # the supported floor (as dev/deps/build-deps.sh)
+
 DEV="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # <repo>/dev — this script lives at dev/g1/
 ROOT="$(cd "$DEV/.." && pwd)"                             # <repo>
 G1="$DEV/g1"

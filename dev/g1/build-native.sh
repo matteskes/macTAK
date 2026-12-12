@@ -29,6 +29,8 @@
 # failed build lists every failing source (dev/g1/build/summary.txt).
 set -euo pipefail
 
+export MACOSX_DEPLOYMENT_TARGET=27.0   # the supported floor (as dev/deps/build-deps.sh)
+
 DEV="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # <repo>/dev — this script lives at dev/g1/
 ROOT="$(cd "$DEV/.." && pwd)"                             # <repo>
 G1="$DEV/g1"
@@ -254,6 +256,7 @@ if(TARGET takengine)
         "-framework SystemConfiguration"
         @GLIB@/lib/libglib-2.0.dylib    # mdbtools.h's inline g_malloc/g_free
     )
+    list(REMOVE_DUPLICATES _libs)   # upstream already lists some (ld: "ignoring duplicate libraries")
     set_target_properties(takengine PROPERTIES LINK_LIBRARIES "${_libs}")
     set_target_properties(takengine PROPERTIES
         BUILD_RPATH "@loader_path;@DEPS@/lib;@GLES_RPATH@"
