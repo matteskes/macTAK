@@ -473,6 +473,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Two Swift concurrency warnings in the app build are gone. The
+  password field's Show toggle (`NetworkResourcesUI.swift`) is main-actor
+  isolated, as the AppKit controls it flips are, and `AppleGeocoder`
+  awaits MapKit's `mapItems` in its own isolation instead of through an
+  `@autoclosure`, which Swift 6 would reject. Behaviour is unchanged.
+
 - The "Failed to load system typefaces" error at every launch is gone.
   The engine's `MapTextFormat` reads Android's `Typeface.sSystemFontMap`
   by reflection; macTAK's `Typeface` stand-in now has that table, with the
