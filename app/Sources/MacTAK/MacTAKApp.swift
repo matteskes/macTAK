@@ -191,116 +191,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         units = UnitPreferences(settings: settings, geoid: UnitPreferences.bundledGeoid(),
                                 magnetic: UnitPreferences.bundledMagneticModel())
         geocoders = GeocoderRegistry(settings: settings)
-        // Chat history and user groups, one file per settings suite (G3.5b).
-        let chatStore: ChatStore?
-        do {
-            chatStore = try ChatStore.appStore(suite: suite)
-        } catch {
-            NSLog("macTAK: no chat history: \(error)")
-            chatStore = nil
+        let chatStore = Self.openChatStore(suite: suite)
+        if let files = Self.makeFileImport(suite: suite, settings: settings, host: host, importers: importers,
+                                           notices: notices, networkUI: networkUI, me: me) {
+            preferences = files.preferences
+            importResolvers = files.resolvers
+            missionPackages = files.missionPackages
+            remoteHTTP = files.remoteHTTP
+            networkResources = files.networkResources
         }
-        // The file overlays' ATAK directory, one per suite too (G4.1a), and
-        // the resolvers that sort imported files into it (G4.1b).
-        do {
-            let atakDir = try FileOverlays.appDirectory(suite: suite)
-            let overlays = FileOverlays(atakDir: atakDir, importers: importers)
-            let resolvers = ImportResolvers(atakDir: atakDir, importers: importers)
-            // PreferenceControl and ImportPrefResolver (G5, #310)
-            let preferences = PreferenceControl(settings: settings, atakDir: atakDir)
-            self.preferences = preferences
-            resolvers.preferenceControl = preferences
-            nonisolated(unsafe) let actionSettings = settings
-            resolvers.preferenceImportAction = { actionSettings.string(forKey: ImportPrefResolver.actionKey) }
-            resolvers.preferencePrompt = { name, answer in
-                Task { @MainActor in answer(Self.askToApplyConfiguration(name)) }
-            }
-            // GeopackageMapComponent (G4.2b): its importer, and its resolver
-            // with the run-time ones
-            let geoPackages = GeoPackageImporter(atakDir: atakDir, importers: importers)
-            resolvers.addImporterClass(geoPackages.resolver)
-            geoPackages.notifier = notices
-            geoPackages.fit = { [host] points in host.goTo(points, altitude: nil, marker: false, point: false) }
-            overlays.geoPackages = geoPackages
-            host.geoPackages = geoPackages
-            // 5.5's start-up ImportFilesTask over atakdata, once the store can take files
-            let atakdata = try? ImportFilesTask.appDirectory(suite: suite)
-            // CotCallback deletes the .cot files it imports from there (G4.5a)
-            resolvers.atakdata = atakdata
-            // MissionPackageFileIO's watcher on tools/datapackage (G4.5b)
-            let packages = (try? FileInfoStore.appStore(suite: suite)).map { files in
-                resolvers.missionPackageFiles = files
-                return MissionPackageFileIO(env: MissionPackageEnvironment(atakRoot: atakDir, resolvers: resolvers,
-                                                                           files: files),
-                                            registry: resolvers.registry) { [me] in
-                    Self.onMain { me.details.callsign }
-                }
-            }
-            missionPackages = packages
-            overlays.onScanned = {
-                packages?.enableFileWatching()
-                guard let atakdata else { return }
-                Task.detached(priority: .utility) { _ = ImportFilesTask(resolvers: resolvers).run(atakdata) }
-            }
-            // 5.5's ImportFileSortedListener and NotifyingImportListener (G4.1c)
-            resolvers.fileSortedListener = overlays.sortedListener
-            resolvers.importListener = NotifyingImportListener(notifier: notices)
-            // DTEDZCallback's notices (G4.4a)
-            resolvers.notice = { [weak notices] id, title, message, tone in
-                Task { @MainActor in notices?.post(id: id, title: title, message: message, tone: tone, zoomTo: nil) }
-            }
-            // the callbacks' toasts (G4.2a: GPXRouteCallback)
-            resolvers.toast = { [networkUI] text in
-                Task { @MainActor in networkUI.toast(text) }
-            }
-            // the KMZ resolver's ogr.Open (G4.2a): the engine is main-thread only
-            resolvers.ogrDriverName = { [weak host] path in Self.onMain { host?.ogrDriverName(path) } }
-            // the FalconView resolvers' Access query (G4.3), on the main thread too
-            resolvers.msAccessHasRows = { [weak host] path, table in
-                Self.onMain { host?.msAccessHasRows(path, table: table) ?? false }
-            }
-            // the MVT resolvers' parse (G4.4b), on the main thread too
-            resolvers.featureContentParses = { [weak host] path, hint in
-                Self.onMain { host?.featureContentParses(path, hint: hint) ?? false }
-            }
-            overlays.notifier = notices
-            overlays.fit = { [host] points in host.goTo(points, altitude: nil, marker: false, point: false) }
-            notices.zoomTo = { [weak overlays] path in overlays?.goTo(path: path) }
-            host.fileOverlays = overlays
-            importResolvers = resolvers
-            // 5.5's KML Link and HTTP URL (G4.1d): a login per host in the
-            // Keychain, one set per settings suite
-            let logins = KeychainHTTPCredentials(label: "macTAK HTTP basic auth" + (suite.map { " (\($0))" } ?? ""))
-            let http = RemoteHTTP(credentials: logins)
-            let resources = NetworkResources(atakDir: atakDir, fetcher: http, resolvers: resolvers,
-                                             importers: importers, settings: settings)
-            resources.files = overlays
-            resources.notifier = notices
-            resources.ui = networkUI
-            networkUI.resources = resources
-            http.prompt = { [networkUI] url, status in
-                await MainActor.run {
-                    networkUI.login(url, previousStatus: status, saved: logins.credentials(host: url.host ?? ""))
-                }
-            }
-            remoteHTTP = http
-            networkResources = resources
-            // the resources are read, and refreshing ones start, once the store can take files
-            let scanned = overlays.onScanned
-            overlays.onScanned = {
-                scanned?()
-                resources.getResources()
-            }
-        } catch {
-            NSLog("macTAK: no file overlays: \(error)")
-        }
-        // The map items kept across launches, one file per suite too (G3.9a).
-        let mapItemStore: MapItemStore?
-        do {
-            mapItemStore = try MapItemStore.appStore(suite: suite)
-        } catch {
-            NSLog("macTAK: map items won't be kept: \(error)")
-            mapItemStore = nil
-        }
+        let mapItemStore = Self.openMapItemStore(suite: suite)
         connections = ServerConnections(settings: settings, identities: .login, me: me, mesh: mesh,
                                         chatStore: chatStore, mapItemStore: mapItemStore)
         links = TakLinks(connections: connections, details: details)
@@ -312,6 +212,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let connections = connections
         remoteHTTP?.takServer = { host in await MainActor.run { connections.connectedServerTLS(host: host) } }
         connections.onRemoteResource = { [weak networkResources] event in networkResources?.receive(event) }
+        watcher = InterfaceWatcher { mesh.refresh() }
+        markers = MapMarkerSync(host: host, items: connections.items, me: me,
+                                routeEditor: connections.routeEditor, units: units)
+        pointActions = PointActions(editor: connections.pointEditor, rangeBearing: connections.rangeBearing)
+        routeActions = RouteActions(editor: connections.routeEditor, routes: connections.routes)
+        featureInspector = FeatureInspector(overlays: host.fileOverlays, settings: settings)
+        featureActions = FeatureActions(inspector: featureInspector, rangeBearing: connections.rangeBearing)
+        featureEditor = FeatureEditor(overlays: host.fileOverlays, settings: settings)
+        tools = MapTools(routeEditor: connections.routeEditor, pointDropper: connections.pointDropper,
+                         rangeBearing: connections.rangeBearing, pointEditor: connections.pointEditor)
+        // the Data Packages list (G4.5c2)
+        (dataPackages, dataPackagesUI) = Self.makeDataPackages(missionPackages, overlays: connections.overlays,
+                                                               notices: notices, networkUI: networkUI,
+                                                               files: host.fileOverlays, units: units)
+        overlayManager = OverlayModel(connections: connections,
+                                      host: OverlayManagerApp(engine: host, pointActions: pointActions,
+                                                              routeActions: routeActions),
+                                      units: units, settings: settings,
+                                      featureInspector: featureInspector, featureEditor: featureEditor,
+                                      icon: { [markers] uid in markers.icons[uid] })
+        super.init()
+        linkDataPackageEvents()
+        linkPreferencesAndImports()
+        linkOverlayManager()
+        routeMapInput()
+        followMapChanges()
+    }
+
+    /// A data package's events, failures and what a package built here writes (G4.5b, G4.5c).
+    private func linkDataPackageEvents() {
         // a data package's events and failures (G4.5b), on the main thread as
         // the map's importers run there
         if let packages = missionPackages {
@@ -337,9 +267,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    /// What a loaded .pref does past the settings, the mesh key's dialogs, and IMPORT_COT (G5 #310, G4.5a).
+    private func linkPreferencesAndImports() {
         // what a loaded .pref does past the settings (G5, #310)
         if let preferences {
-            preferencesLoaded = Self.wirePreferences(preferences, connections: connections, details: details,
+            preferencesLoaded = Self.wirePreferences(preferences, connections: connections, details: me.details,
                                                      networkUI: networkUI)
         }
         meshEncryption.connections = connections
@@ -349,40 +283,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         importResolvers?.importCot = { [weak connections] xml in
             Task { @MainActor in connections?.importCot(xml) }
         }
-        watcher = InterfaceWatcher { mesh.refresh() }
-        markers = MapMarkerSync(host: host, items: connections.items, me: me,
-                                routeEditor: connections.routeEditor, units: units)
-        pointActions = PointActions(editor: connections.pointEditor, rangeBearing: connections.rangeBearing)
-        routeActions = RouteActions(editor: connections.routeEditor, routes: connections.routes)
-        featureInspector = FeatureInspector(overlays: host.fileOverlays, settings: settings)
-        featureActions = FeatureActions(inspector: featureInspector, rangeBearing: connections.rangeBearing)
-        featureEditor = FeatureEditor(overlays: host.fileOverlays, settings: settings)
-        tools = MapTools(routeEditor: connections.routeEditor, pointDropper: connections.pointDropper,
-                         rangeBearing: connections.rangeBearing, pointEditor: connections.pointEditor)
-        // the Data Packages list (G4.5c2)
-        if let packages = missionPackages {
-            let list = DataPackages(io: packages)
-            let overlays = connections.overlays, notices = notices, networkUI = networkUI
-            // MissionPackageMapOverlay.toast: a notice titled "Data Package"
-            list.postNotice = { id, text in
-                notices.post(id: id, title: DataPackages.packageName, message: text, tone: .white, zoomTo: nil)
-            }
-            list.toast = { text in networkUI.toast(text) }
-            list.removeMapItem = { uid in overlays.removeMapItem(uid) }
-            list.files = host.fileOverlays
-            packages.listed = { manifest, user in Task { @MainActor in list.add(manifest, userName: user) } }
-            packages.removedPackage = { file in Task { @MainActor in list.removed(file) } }
-            overlays.dataPackages = list
-            dataPackages = list
-            dataPackagesUI = DataPackagesUI(packages: list, units: units)
-        }
-        overlayManager = OverlayModel(connections: connections,
-                                      host: OverlayManagerApp(engine: host, pointActions: pointActions,
-                                                              routeActions: routeActions),
-                                      units: units, settings: settings,
-                                      featureInspector: featureInspector, featureEditor: featureEditor,
-                                      icon: { [markers] uid in markers.icons[uid] })
-        super.init()
+    }
+
+    /// The Overlay Manager's links to the Import Manager, Network Resources and the Data Packages dialogs.
+    private func linkOverlayManager() {
         let overlayManager = overlayManager, importManager = importManager, networkUI = networkUI
         overlayManager.showImportManager = { importManager.showDialog() }
         if let ui = dataPackagesUI {
@@ -397,6 +301,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlayManager.editResource = { r in networkUI.editResource(r, kind: r.isKML ? .kml : .other, forceUpdate: false) }
         networkUI.openList = { overlayManager.openNetworkResources() }
         notices.openNetworkResources = { overlayManager.openNetworkResources() }
+    }
+
+    /// The map's click, line, feature, drag and menu handlers, routed to the tools and the editors.
+    private func routeMapInput() {
         let editor = pointEditor, markers = markers, tools = tools
         let pointActions = pointActions, routeEditor = routeEditor, routeActions = routeActions
         let featureInspector = featureInspector, featureActions = featureActions
@@ -443,6 +351,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host.markerMenu = { uid in routeActions.pointMenu(for: uid) ?? pointActions.menu(for: uid) }
         // a placed or moved point says where its altitude came from
         connections.mapLocator.altitudeSource = { [host] p in host.altitudeSource(at: p) }
+    }
+
+    /// The subscriptions that refresh the map: items, route edits and selections show at once.
+    private func followMapChanges() {
+        let markers = markers, routeEditor = routeEditor, editor = pointEditor, featureInspector = featureInspector
         // a click, a delete, a placed point or a tool starting shows at once, not at the next tick
         mapChanges = [
             connections.items.changed.sink { markers.refresh() },
@@ -507,6 +420,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The Data Packages list and its dialogs (G4.5c2), or none without the watcher.
+    private static func makeDataPackages(_ packages: MissionPackageFileIO?, overlays: OverlayManager,
+                                         notices: ImportNotices, networkUI: NetworkResourcesPresenter,
+                                         files: FileOverlays?, units: UnitPreferences)
+        -> (DataPackages?, DataPackagesUI?) {
+        guard let packages else { return (nil, nil) }
+        let list = DataPackages(io: packages)
+        // MissionPackageMapOverlay.toast: a notice titled "Data Package"
+        list.postNotice = { id, text in
+            notices.post(id: id, title: DataPackages.packageName, message: text, tone: .white, zoomTo: nil)
+        }
+        list.toast = { text in networkUI.toast(text) }
+        list.removeMapItem = { uid in overlays.removeMapItem(uid) }
+        list.files = files
+        packages.listed = { manifest, user in Task { @MainActor in list.add(manifest, userName: user) } }
+        packages.removedPackage = { file in Task { @MainActor in list.removed(file) } }
+        overlays.dataPackages = list
+        return (list, DataPackagesUI(packages: list, units: units))
+    }
+
     /// The script `--exit-script FILE` names; the app quits if it can't be read.
     private static func exitScript() -> ExitScript? {
         let arguments = CommandLine.arguments
@@ -558,7 +491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var preferencesLoaded: NSObjectProtocol?
 
     /// ImportPrefResolver's promptBeforeLoad question: not cancelable.
-    private static func askToApplyConfiguration(_ name: String) -> Bool {
+    static func askToApplyConfiguration(_ name: String) -> Bool {
         let alert = NSAlert()
         alert.messageText = "Preferences"
         alert.informativeText = "Would you like to apply the configuration from \(name)?"
