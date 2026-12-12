@@ -144,7 +144,7 @@ final class NetworkResourcesPresenter: ObservableObject, NetworkResourcesUI {
             + "Please notify the server administrator."
     }
 
-    private final class ShowPassword: NSObject {
+    @MainActor private final class ShowPassword: NSObject {
         let secure: NSSecureTextField
         let plain: NSTextField
         init(secure: NSSecureTextField, plain: NSTextField) { self.secure = secure; self.plain = plain }

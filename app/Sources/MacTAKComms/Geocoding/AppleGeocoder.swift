@@ -19,7 +19,9 @@ public final class AppleGeocoder: Geocoder {
         guard let request = MKReverseGeocodingRequest(location: CLLocation(latitude: lat, longitude: lon)) else {
             throw GeocodeError("Apple Maps can't look up \(lat), \(lon)")
         }
-        return Self.result(try await Self.items(request.mapItems))
+        let items: [MKMapItem]
+        do { items = try await request.mapItems } catch { items = try Self.noneIfNotFound(error) }
+        return Self.result(items)
     }
 
     public func locate(_ address: String, near: GeoBox?) async throws -> GeocodeResult? {
@@ -33,18 +35,15 @@ public final class AppleGeocoder: Geocoder {
                 span: MKCoordinateSpan(latitudeDelta: near.north - near.south,
                                        longitudeDelta: near.east - near.west))
         }
-        return Self.result(try await Self.items(request.mapItems))
+        let items: [MKMapItem]
+        do { items = try await request.mapItems } catch { items = try Self.noneIfNotFound(error) }
+        return Self.result(items)
     }
 
     /// MapKit's "not found" is an error; here it is no result.
-    private static func items(_ lookup: @autoclosure () async throws -> [MKMapItem]) async throws -> [MKMapItem] {
-        do {
-            return try await lookup()
-        } catch let error as MKError where error.code == .placemarkNotFound {
-            return []
-        } catch {
-            throw GeocodeError("Apple Maps: \(error.localizedDescription)")
-        }
+    private static func noneIfNotFound(_ error: Error) throws -> [MKMapItem] {
+        if let error = error as? MKError, error.code == .placemarkNotFound { return [] }
+        throw GeocodeError("Apple Maps: \(error.localizedDescription)")
     }
 
     private static func result(_ items: [MKMapItem]) -> GeocodeResult? {
