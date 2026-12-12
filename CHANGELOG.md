@@ -473,6 +473,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The engine's CMake configure no longer warns. The wrapper
+  CMakeLists that `dev/g1/build-native.sh` generates asks for CMake
+  3.10 or later instead of 3.5, which CMake 4 deprecates, and sets
+  policy CMP0177 for ATAK's `install()` rules, which macTAK doesn't use.
+
 - The engine, commo, curl, ngtcp2, microhttpd and GDAL's Java bridge
   are built for macOS 27.0, the supported floor, not for the build
   machine's macOS: their scripts export `MACOSX_DEPLOYMENT_TARGET`, as
