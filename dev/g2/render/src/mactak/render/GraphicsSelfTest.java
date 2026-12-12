@@ -6,11 +6,15 @@ import android.graphics.BitmapRegionDecoder;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
+import java.util.Map;
+import java.util.Set;
 
 import javax.imageio.ImageIO;
 
@@ -25,6 +29,8 @@ import javax.imageio.ImageIO;
  *   <li>{@code Canvas} (issue 132): {@code save()} and {@code restore()} cover
  *       the clip as well as the transform, as on Android, and
  *       {@code restoreToCount()} undoes every save after the one it names.</li>
+ *   <li>Typeface: the engine's MapTextFormat finds Android's sSystemFontMap, so
+ *       it no longer logs "Failed to load system typefaces".</li>
  * </ul>
  *
  * <p>Exit: 0 PASS, 1 FAIL.
@@ -123,11 +129,40 @@ public final class GraphicsSelfTest {
                 "restoreToCount undoes both saves' clip and transform");
     }
 
+    private static void typefaceHasAndroidsFontTable() {
+        try {
+            Field field = Typeface.class.getDeclaredField("sSystemFontMap");
+            field.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            Map<String, Typeface> map = (Map<String, Typeface>) field.get(null);
+            check(map.size() == 3
+                            && map.get("sans-serif") == Typeface.DEFAULT
+                            && map.get("serif") == Typeface.SERIF
+                            && map.get("monospace") == Typeface.MONOSPACE,
+                    "Typeface's sSystemFontMap holds sans-serif, serif and monospace, each once");
+        } catch (ReflectiveOperationException e) {
+            check(false, "Typeface's sSystemFontMap is readable by reflection: " + e);
+        }
+        try {
+            Class<?> c = Class.forName("com.atakmap.android.maps.MapTextFormat");
+            Field fonts = c.getDeclaredField("systemFonts");
+            fonts.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            Set<String> systemFonts = (Set<String>) fonts.get(null);
+            check(systemFonts.contains("sans-serif") && systemFonts.contains("serif")
+                            && systemFonts.contains("monospace"),
+                    "MapTextFormat loaded the stand-in's font table into systemFonts");
+        } catch (ReflectiveOperationException | LinkageError e) {
+            check(false, "MapTextFormat accepted the stand-in's font table: " + e);
+        }
+    }
+
     public static void main(String[] args) throws IOException {
         File dir = Files.createTempDirectory("mactak-graphics").toFile();
         try {
             decoderReleasesItsFile(dir);
             canvasRestoresTheClip();
+            typefaceHasAndroidsFontTable();
         } finally {
             File[] files = dir.listFiles();
             if (files != null) for (File f : files) Files.deleteIfExists(f.toPath());

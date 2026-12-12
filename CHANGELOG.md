@@ -481,6 +481,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   duplicate libraries, and `fetch-angle.sh` removes ANGLE's vendor
   signature before rewriting its install name, so neither warns.
 
+- Two Swift concurrency warnings in the app build are gone. The
+  password field's Show toggle (`NetworkResourcesUI.swift`) is main-actor
+  isolated, as the AppKit controls it flips are, and `AppleGeocoder`
+  awaits MapKit's `mapItems` in its own isolation instead of through an
+  `@autoclosure`, which Swift 6 would reject. Behaviour is unchanged.
+
+- The "Failed to load system typefaces" error at every launch is gone.
+  The engine's `MapTextFormat` reads Android's `Typeface.sSystemFontMap`
+  by reflection; macTAK's `Typeface` stand-in now has that table, with the
+  three generic families it supports (sans-serif, serif, monospace), so
+  the lookup succeeds instead of logging a stack trace. `graphics.sh`
+  checks the table and that the engine loads it.
+
 - A data package's 128 MiB size cap now measures the file that is read
   (#361). `DataPackage.open` took the size of a symlink itself, a few
   bytes, so a link to a larger file passed the cap; it now resolves the
