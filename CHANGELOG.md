@@ -258,6 +258,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `AppDelegate.init`, the app's wiring, is split into named steps (audit
+  S1, #381): the stores and the file-import setup become static factories
+  in `AppDelegateSetup.swift`, the Data Packages list a factory too, and
+  the closures that only link built objects move after `super.init()`
+  into `linkDataPackageEvents`, `linkPreferencesAndImports`,
+  `linkOverlayManager`, `routeMapInput` and `followMapChanges`. No
+  behaviour change.
 - The Overlay Manager's model moves into MacTAKComms (audit S5), behind
   `OverlayManagerHost`, the app's side (the map's view, goTo, the point
   and route editors, the Data Packages dialogs), and gains tests: a
