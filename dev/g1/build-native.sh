@@ -175,8 +175,12 @@ cp "$TINYGLTFLOADER"/*.h "$TINYGLTFLOADER"/json.hpp "$WORK/overlay/tinygltfloade
 
 log "generating wrapper CMakeLists"
 cat > "$WORK/wrapper-CMakeLists.txt.in" <<'CMAKE'
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.10)   # CMake 4 warns below 3.10 and will drop it
 cmake_policy(SET CMP0079 NEW)
+# ATAK's engine/cpp install() rules (unused here) warn that CMP0177 is unset
+if(POLICY CMP0177)
+    cmake_policy(SET CMP0177 NEW)
+endif()
 project(takengine LANGUAGES C CXX)
 
 set(SRC @ROOT@)
