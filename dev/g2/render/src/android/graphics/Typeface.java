@@ -2,6 +2,9 @@ package android.graphics;
 
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /** macOS runtime for {@code android.graphics.Typeface}, backed by {@link java.awt.Font}. */
 public class Typeface {
@@ -15,6 +18,22 @@ public class Typeface {
     public static final Typeface SANS_SERIF = DEFAULT;
     public static final Typeface SERIF = new Typeface(Font.SERIF, NORMAL);
     public static final Typeface MONOSPACE = new Typeface(Font.MONOSPACED, NORMAL);
+
+    /**
+     * Android's family-name table ({@code Typeface.sSystemFontMap}), which the
+     * engine's {@code MapTextFormat} reads by reflection at class init. Only the
+     * generic families this stand-in resolves; each Typeface appears once, so
+     * the reverse lookup MapTextFormat builds is unambiguous.
+     */
+    private static final Map<String, Typeface> sSystemFontMap = systemFontMap();
+
+    private static Map<String, Typeface> systemFontMap() {
+        Map<String, Typeface> m = new LinkedHashMap<>();
+        m.put("sans-serif", DEFAULT);
+        m.put("serif", SERIF);
+        m.put("monospace", MONOSPACE);
+        return Collections.unmodifiableMap(m);
+    }
 
     final String family;
     final int style;

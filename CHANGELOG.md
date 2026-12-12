@@ -473,6 +473,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The "Failed to load system typefaces" error at every launch is gone.
+  The engine's `MapTextFormat` reads Android's `Typeface.sSystemFontMap`
+  by reflection; macTAK's `Typeface` stand-in now has that table, with the
+  three generic families it supports (sans-serif, serif, monospace), so
+  the lookup succeeds instead of logging a stack trace. `graphics.sh`
+  checks the table and that the engine loads it.
+
 - A data package's 128 MiB size cap now measures the file that is read
   (#361). `DataPackage.open` took the size of a symlink itself, a few
   bytes, so a link to a larger file passed the cap; it now resolves the
