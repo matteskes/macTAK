@@ -25,6 +25,8 @@
 # needs: brew openssl@3, pkg-config, make, curl (the system one fetches)
 set -euo pipefail
 
+export MACOSX_DEPLOYMENT_TARGET=27.0   # the supported floor (as dev/deps/build-deps.sh)
+
 G1="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # <repo>/dev/g1
 WORK="$G1/build-curl/src"
 PREFIX="$G1/build-curl/prefix"
@@ -51,7 +53,7 @@ python3 -I "$G1/../deps/brew-pins.py" --formula curl "$VERSION" "$SHA256" dev/g1
 # the version file also records the OpenSSL it was built against: a new
 # openssl@3 from brew means a rebuild, not a curl compiled against old headers
 openssl_version="$(PKG_CONFIG_PATH="$OPENSSL/lib/pkgconfig" pkg-config --modversion openssl)"
-STAMP="$PREFIX/.version-$VERSION-openssl-$openssl_version"
+STAMP="$PREFIX/.version-$VERSION-openssl-$openssl_version-macos$MACOSX_DEPLOYMENT_TARGET"
 if [[ -f "$PREFIX/lib/libcurl.a" && -f "$STAMP" ]]; then
   log "curl $VERSION (openssl@3 $openssl_version) already built in $PREFIX"
   exit 0

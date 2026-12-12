@@ -16,6 +16,8 @@
 # needs: make, curl (the system one fetches), shasum
 set -euo pipefail
 
+export MACOSX_DEPLOYMENT_TARGET=27.0   # the supported floor (as dev/deps/build-deps.sh)
+
 G1="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # <repo>/dev/g1
 WORK="$G1/build-microhttpd/src"
 PREFIX="$G1/build-microhttpd/prefix"
@@ -38,7 +40,7 @@ for t in curl make shasum; do
   command -v "$t" >/dev/null 2>&1 || die "missing tool: $t"
 done
 
-STAMP="$PREFIX/.version-$VERSION-nohttps"
+STAMP="$PREFIX/.version-$VERSION-nohttps-macos$MACOSX_DEPLOYMENT_TARGET"
 if [[ -f "$PREFIX/lib/libmicrohttpd.a" && -f "$STAMP" ]]; then
   log "libmicrohttpd $VERSION (no HTTPS) already built in $PREFIX"
   exit 0
@@ -62,7 +64,7 @@ tar -xzf "$tarball" -C "$WORK"
 
 log "configuring (static, --disable-https: no GnuTLS)"
 (cd "$WORK/libmicrohttpd-$VERSION" && \
-  MACOSX_DEPLOYMENT_TARGET=27.0 ./configure \
+  ./configure \
     --prefix="$PREFIX" --disable-shared --enable-static \
     --disable-https --without-gnutls \
     --disable-doc --disable-examples --disable-tools --disable-curl \

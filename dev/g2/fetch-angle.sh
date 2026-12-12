@@ -98,6 +98,9 @@ for lib in libEGL libGLESv2; do
   # trip over far from here. Run install_name_tool with its stderr intact
   # and assert the result (otool -D's second line, first field) instead of
   # discarding its output.
+  # Drop the vendor signature first: install_name_tool would invalidate it
+  # (and warn); the codesign below re-signs ad hoc.
+  codesign --remove-signature "$out"
   install_name_tool -id "@rpath/$lib.dylib" "$out"
   got_id="$(otool -D "$out" | awk 'NR == 2 { print $1 }')"
   [[ "$got_id" == "@rpath/$lib.dylib" ]] \
