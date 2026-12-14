@@ -653,6 +653,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   providers. The tarball's checksum matches Homebrew's formula and its
   signature is Daniel Stenberg's.
 
+- `Brewfile.lock.json` follows Homebrew to protobuf 37.0 (commo's) and
+  gdal 3.13.4 (the network tests' control `ogrinfo` only), which failed
+  CI's lock freshness check and commo's pin check; commo rebuilt and its
+  suites pass on 37.0 (`dev/g1/NOTES.md` §G1.38).
+
 - A CoT event's detail is kept at most 256 elements deep (#364).
   Writing an event back out, comparing two and freeing one each
   recurse once per level, so a received event nested a few thousand

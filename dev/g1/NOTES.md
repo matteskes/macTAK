@@ -3307,7 +3307,7 @@ path"): a security release of OpenSSL, curl or ngtcp2 moves its pin in
 its own PR as soon as the suites pass, with the advisory and the CVEs that
 reach macTAK named in the PR. ADR 0001's item A5 points at it.
 
-## G1.38 — curl 8.24.0 (2026-12-14, branch `g1/curl-8.24.0`)
+## G1.38 — curl 8.24.0, protobuf 37.0 (2026-12-14, branch `g1/curl-8.24.0`)
 
 Homebrew's `curl` formula moved to 8.24.0, so `brew-pins.py --formula`
 failed every comms build at the old pin (§G1.37): `Homebrew's curl is
@@ -3353,3 +3353,32 @@ None reaches macTAK; the move keeps the pin current.
 [quic-test] PASS: commo streams over QUIC, refuses a clientAuth-only server certificate, names a failed handshake's cause, and delivers peer to peer over QUIC
 make test-app: Executed 542 tests, with 1 test skipped and 0 failures
 ```
+
+**protobuf 37.0 and gdal 3.13.4.** The same day Homebrew moved two more
+packages past `Brewfile.lock.json`, and CI's lock freshness check and
+commo's pin check failed on them (#390's run):
+
+```text
+-    "gdal": "3.13.3_8",
++    "gdal": "3.13.4",
+-    "protobuf": "36.2",
++    "protobuf": "37.0",
+[brew-pins] FAIL: 1 of 5 Homebrew packages doesn't match Brewfile.lock.json:
+```
+
+protobuf is commo's (generated CoT/mesh code, `libprotobuf-lite`); the
+gdal formula is only the network tests' control `ogrinfo`, nothing ships.
+After `brew upgrade protobuf gdal` and `brew-pins.py --write`, commo
+regenerated its code with protoc 37.0 and links `libprotobuf-lite.37.0.0`:
+
+```text
+[brew-pins] PASS: 5 Homebrew packages match Brewfile.lock.json
+make test-tls-floor, test-commo-https, test-quic: PASS
+[gdal-network] PASS: layer files open without reaching the network
+[brew-pins] PASS: the 22 Homebrew packages these libraries load match Brewfile.lock.json
+make test-app: Executed 542 tests, with 1 test skipped and 0 failures
+```
+
+`make test-roundtrip` needs a live TAK server; CI's hermetic CoT
+round-trip job runs it. Issue #386 PR e replaces Homebrew's protobuf with
+a source build.
