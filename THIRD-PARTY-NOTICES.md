@@ -2113,10 +2113,10 @@ Public License instead of this License.  But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
 ```
 
-## curl (static in commo) — 8.23.0
+## curl (static in commo) — 8.24.0
 
 - SPDX / terms: curl
-- Origin: https://curl.se/download/curl-8.23.0.tar.bz2
+- Origin: https://curl.se/download/curl-8.24.0.tar.bz2
 - Shipped as: static archive inside Contents/Frameworks/libcommoncommo.dylib
 - Note: built by dev/g1/fetch-curl.sh (sha256-pinned); static so its OpenSSL is the process's one (issue #157); corresponding source: repo + fetch script
 
