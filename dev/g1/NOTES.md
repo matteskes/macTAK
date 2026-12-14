@@ -3306,3 +3306,50 @@ word; that is the A column. `build-commo.sh` with the checks in place:
 path"): a security release of OpenSSL, curl or ngtcp2 moves its pin in
 its own PR as soon as the suites pass, with the advisory and the CVEs that
 reach macTAK named in the PR. ADR 0001's item A5 points at it.
+
+## G1.38 — curl 8.24.0 (2026-12-14, branch `g1/curl-8.24.0`)
+
+Homebrew's `curl` formula moved to 8.24.0, so `brew-pins.py --formula`
+failed every comms build at the old pin (§G1.37): `Homebrew's curl is
+8.24.0, dev/g1/fetch-curl.sh pins 8.23.0`. The pin moves on the
+security fast path (CONTRIBUTING).
+
+**The tarball.** `curl-8.24.0.tar.bz2` from curl.se: sha256
+`ceb3210e…7822`, the checksum Homebrew's formula carries, and its `.asc`
+verifies against Daniel Stenberg's key
+(`27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2`, "Good signature").
+
+**What it fixes, and what reaches macTAK.** curl's `vuln.json` lists 19
+CVEs fixed in 8.24.0 (5 Medium, 14 Low). macTAK's curl is static in
+commo, on OpenSSL, with HTTP(S), FTP(S) and FILE only
+(`--without-nghttp2 --without-ngtcp2 --without-libssh2`, §G1.20), and
+commo's five curl users set no redirect, cookie, proxy, pinning, OCSP,
+early-data, pause or duphandle option. Read against that:
+
+| CVEs | Area | Reaches macTAK |
+|---|---|---|
+| 124335, 124332, 115529 | Schannel | no: Windows TLS backend |
+| 115528 | wolfSSL | no: other TLS backend |
+| 111953, 111483 | GnuTLS OCSP | no: other TLS backend |
+| 111484 | OpenSSL with Apple SecTrust, OCSP staples | no: no SecTrust, no `CURLOPT_SSL_VERIFYSTATUS` |
+| 111952, 111878 | OpenSSL 3 providers in libcurl | no: commo configures TLS through `CURLOPT_SSL_CTX_FUNCTION`, not curl's provider options |
+| 124334, 111482 | SCP, libssh2 | no: built without SSH |
+| 125701 | HTTP/2 proxy to HTTP/3 | no: neither protocol, no proxy |
+| 124333 | pinning with TLS early data | no: neither option |
+| 111954 | upload reader UAF on redirect | no: no `CURLOPT_FOLLOWLOCATION` |
+| 111950 | TLS session reuse across schemes, same host and port | no: commo's HTTPS and FTPS don't share a port |
+| 125700, 111480, 111481, 111951 | duphandle headers, pause, cookie jar, `curl -OJ` | no: unused, or the tool only |
+
+None reaches macTAK; the move keeps the pin current.
+
+**Suites on 8.24.0:**
+
+```text
+[brew-pins] PASS: dev/g1/fetch-curl.sh pins curl 8.24.0, Homebrew's release
+[g1-curl] PASS: curl 8.24.0 static on openssl@3 3.5.10 in .../dev/g1/build-curl/prefix (FILE FTP FTPS HTTP HTTPS )
+[g1-commo] G1.2 comms stack OK — dylibs + jar staged in .../dev/g1/native-dist
+[tls-floor] PASS: TLS 1.1 refused; TLS 1.2 forward-secret AEAD only, older suites behind the legacy switch; every TLS 1.3 group reached, hybrid post-quantum included
+[commo-https] PASS: commo's https path verifies the CA it is given; refuses another CA, a wrong host name and a client-only certificate; holds the TLS 1.2 floor unless legacy TLS compatibility is on; doesn't crash
+[quic-test] PASS: commo streams over QUIC, refuses a clientAuth-only server certificate, names a failed handshake's cause, and delivers peer to peer over QUIC
+make test-app: Executed 542 tests, with 1 test skipped and 0 failures
+```
