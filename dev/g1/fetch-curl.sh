@@ -30,9 +30,9 @@ export MACOSX_DEPLOYMENT_TARGET=27.0   # the supported floor (as dev/deps/build-
 G1="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # <repo>/dev/g1
 WORK="$G1/build-curl/src"
 PREFIX="$G1/build-curl/prefix"
-VERSION="8.23.0"
+VERSION="8.24.0"
 # Homebrew's curl formula pins the same tarball and checksum
-SHA256="95b22eb32bf6d1fa6e3e9463bdb61cece3efc56d86576a9b3cbd428246a6d854"
+SHA256="ceb3210eb2fb7b7fe7f461fb128da4eb7e71214717d7418ecfd01149041e7822"
 URL="https://curl.se/download/curl-$VERSION.tar.bz2"
 
 log() { printf '[g1-curl] %s\n' "$*"; }
