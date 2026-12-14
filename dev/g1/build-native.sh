@@ -12,7 +12,7 @@
 #     staged by dev/g2/fetch-angle.sh) — G2
 #   + third-party headers 5.5 compiles on every platform: tinygltf (upstream's
 #     depends/tinygltf-2.4.1-mod.tar.gz, Git LFS), tinygltfloader (in-tree),
-#     assimp (Homebrew)
+#     assimp (dev/deps, from upstream source)
 #   - formats/c3dt and the glue's c3dt/ (3D Tiles: cesium-native + draco,
 #     which upstream's macOS build does not wire) and LAS (dead upstream)
 #   → libtakengine.dylib staged in dev/g1/native-dist/
@@ -79,11 +79,12 @@ gzip -t "$TINYGLTF_TGZ" 2>/dev/null \
   || die "$TINYGLTF_TGZ is missing or an LFS pointer — (cd src && git lfs pull --include=depends/tinygltf-2.4.1-mod.tar.gz)"
 compgen -G "$G1/jni-include/*.h" >/dev/null \
   || die "no JNI headers in $G1/jni-include — run dev/g1/kernel/build-kernel-jars.sh"
-# 5.5 adds mdbtools + glib (formats/msaccess; mdbtools.h includes glib.h),
-# assimp (the ASSIMP scene SPI) and openssl@3 (the glue's libcurl client).
-# GDAL, PROJ and libspatialite are not Homebrew's: dev/deps builds them
-# (below), without curl or OpenSSL 4.
-BREW_LINKED=(geos sqlite minizip nlohmann-json googletest libxml2 mdbtools glib gettext pcre2 assimp openssl@3)
+# 5.5 adds mdbtools + glib (formats/msaccess; mdbtools.h includes glib.h)
+# and openssl@3 (the glue's libcurl client). GDAL, PROJ, libspatialite,
+# minizip and assimp (the ASSIMP scene SPI) are not Homebrew's: dev/deps
+# builds them from upstream source (below; issue #386), without curl or
+# OpenSSL 4.
+BREW_LINKED=(geos sqlite nlohmann-json googletest libxml2 mdbtools glib gettext pcre2 openssl@3)
 for f in "${BREW_LINKED[@]}"; do
   brew list --versions "$f" >/dev/null 2>&1 \
     || die "brew formula missing: $f
@@ -208,7 +209,7 @@ if(TARGET takengine)
     )
     target_link_directories(takengine PRIVATE @DEPS@/lib /opt/homebrew/lib)
 
-    # libkml's renamed minizip -> Homebrew minizip (same signatures); the
+    # libkml's renamed minizip -> dev/deps' minizip (same signatures); the
     # JNI glue below needs the same renames
     set(_minizip_renames
         libkml_unzClose=unzClose

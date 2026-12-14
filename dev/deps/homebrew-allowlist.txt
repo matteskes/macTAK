@@ -1,0 +1,22 @@
+# The Homebrew packages the app bundle may still ship, while issue #386 moves
+# each of them to a dev/deps build from upstream source. Every PR of #386
+# removes the packages it moves; the last PR of #386 deletes this file.
+# Checked by dev/deps/check-provenance.py against a staged
+# RUNTIME-MANIFEST.txt.
+abseil
+geos
+gettext
+glib
+jpeg-turbo
+librttopo
+libtiff
+libxml2
+mdbtools
+openjpeg
+openssl@3
+pcre2
+protobuf
+sqlite
+webp
+xz
+zstd

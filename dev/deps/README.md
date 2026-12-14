@@ -1,7 +1,11 @@
-# macTAK's own GDAL, PROJ and libspatialite
+# macTAK's own native libraries
 
-`build-deps.sh` builds GDAL, PROJ and libspatialite from the source tarballs
-pinned in `deps.lock` into `dev/deps/dist`. `dev/g1/build-native.sh` runs it
+`build-deps.sh` builds the native libraries macTAK ships from the source
+tarballs pinned in `deps.lock` into `dev/deps/dist`: minizip, uriparser,
+freexl, libKML (with Boost's headers), assimp, PROJ, GDAL and libspatialite.
+Issue #386 moves the rest off Homebrew the same way, a few libraries per PR;
+until it's done, `homebrew-allowlist.txt` names the Homebrew packages the
+app may still ship. `dev/g1/build-native.sh` runs it
 first, and the engine, the JNI glue and GDAL's Java bindings
 (`dev/g2/fetch-gdal-java.sh`) link the result. It's a no-op when
 `dist/BUILD-STAMP` matches the pins and the script; CI caches `dist` on the
@@ -30,7 +34,7 @@ This build:
 - **pins the version.** A GDAL bump is one line in `deps.lock`.
 
 The libraries it still takes from Homebrew have no TLS: sqlite, geos,
-libtiff, openjpeg, libkml with minizip and uriparser, freexl and librttopo.
+libtiff, openjpeg and librttopo.
 Those, and every other Homebrew package the builds use or the app ships,
 are pinned in `Brewfile.lock.json`; `brew-pins.py` checks them before each
 build (#151; CONTRIBUTING.md, "Moving a Homebrew pin").
@@ -39,6 +43,11 @@ build (#151; CONTRIBUTING.md, "Moving a Homebrew pin").
 |---|---|---|
 | PROJ | libtiff (grid files) | curl, network grids, apps |
 | GDAL | the allowlisted drivers; internal libtiff, libgeotiff, libjpeg, libpng, giflib, json-c | curl, every other driver and library, GNM, apps, Python |
+| minizip | zlib 1.4's `contrib/minizip`, through a CMake wrapper (`minizip/CMakeLists.txt`), on macOS's zlib | everything else in zlib's tarball |
+| uriparser | | tests, docs, the `uriparse` tool |
+| freexl | | tests, examples |
+| libKML | minizip and uriparser above, Boost's headers | Java, Python and Swig bindings, tests, examples |
+| assimp | the OBJ, COLLADA and PLY importers (ATAK 5.5's model formats), macOS's zlib | every other importer, exporters, tools, tests |
 | libspatialite | PROJ above, geos, librttopo, freexl, minizip | libxml2 (its XmlBLOB functions and WFS client, which the engine doesn't use) |
 
 The runtime needs only PROJ's `proj.db`, not Homebrew's 775 MB grid package:
@@ -54,16 +63,41 @@ the engine adds the geoid itself (`GdalElevationChunk`).
   GDAL's Java bindings load, resolving `@rpath` as dyld does. It fails on a
   TLS stack other than OpenSSL 3 (OpenSSL 4, GnuTLS, or Apple's libcurl with
   its LibreSSL), Homebrew's curl or libpq, Homebrew's GDAL, PROJ or
-  libspatialite, or a second copy of libgdal or libproj.
+  libspatialite, a second copy of libgdal or libproj, or one library loaded
+  from both Homebrew and `dist` (`test-check-closure.sh` is its A/B test).
+
+`app/bundle.sh` and `check-runtime.sh` add:
+
+- **`check-provenance.py`:** every staged library comes from `dist`,
+  `dev/g1/native-dist` or `dev/g2/gdal-java-dist`, or is a Homebrew package
+  on `homebrew-allowlist.txt`; ANGLE is built from source
+  (`make angle-from-source`), not copied from an Electron app
+  (`test-check-provenance.sh`).
+- **`check-bundle.py`:** besides its load checks, warns on any Mach-O file,
+  one inside a jar included, built for a macOS newer than 27.0, macTAK's
+  floor (`test-check-bundle.sh`).
 
 The other two TLS-free pieces live with commo's other fetched dependencies
 in `dev/g1`: `fetch-microhttpd.sh` builds libmicrohttpd without HTTPS, and
 `fetch-curl.sh`'s static curl on OpenSSL 3 now serves the engine as well as
 commo (`dev/g1/NOTES.md` §G1.31).
 
+## Recipes and pins
+
+`build-deps.sh` is a driver: `lib.sh` holds the helpers (`fetch` downloads
+a `deps.lock` tarball, checks its sha256 and unpacks it) and
+`recipes/<name>.sh` has one `build_<name>` function per library, run in
+the order of `RECIPES`.
+
+Each `deps.lock` line is `name version sha256 url verify`. `verify` says
+where the sha256 came from: `upstream` when the project publishes it
+(zlib, Boost), `self` when it publishes none, or only an md5, and the
+sha256 was computed here from the tarball at the URL.
+
 ## Bumping a version
 
-1. Edit the line in `deps.lock`: version, the tarball's SHA-256 and URL.
+1. Edit the line in `deps.lock`: version, the tarball's SHA-256, URL and
+   `verify`.
 2. `make deps`, then `MACTAK_GLES=angle bash dev/g1/build-native.sh` and
    `make gdal-java`.
 3. `make check-deps`. If the driver list changed, decide whether the new

@@ -8,12 +8,12 @@
 # --- loaded at run time: app/bundle.sh ships these in Contents/Frameworks
 # (dev/deps/stage-runtime.py); `brew-pins.py --closure` fails on any library
 # the engine loads from a package not listed here
+# (minizip, uriparser, freexl, libkml and assimp: dev/deps builds them from
+# upstream source, issue #386)
 # the engine
 brew "geos"
 brew "sqlite"            # one runtime for the process: engine, GDAL, PROJ, SpatiaLite
-brew "minizip"
 brew "libxml2"
-brew "assimp"
 brew "mdbtools"          # MS Access reader, with glib and its gettext and pcre2
 brew "glib"
 brew "gettext"
@@ -29,10 +29,7 @@ brew "webp"
 brew "xz"
 brew "zstd"
 brew "openjpeg"          # JP2OpenJPEG
-brew "libkml"            # LIBKML, with uriparser
-brew "uriparser"
-brew "freexl"            # libspatialite, with librttopo
-brew "librttopo"
+brew "librttopo"         # libspatialite
 
 # --- build and test only
 brew "cmake"

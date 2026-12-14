@@ -258,6 +258,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Every library the app ships moves off Homebrew, to macTAK's own builds
+  from pinned upstream source (#386), part a:
+  - **Built in `dev/deps`:** minizip (zlib 1.4's `contrib/minizip`),
+    uriparser, freexl, libKML and assimp, plus Boost's headers for
+    libKML. Same versions as the Homebrew pins they replace. assimp
+    builds only the OBJ, COLLADA and PLY importers, the formats ATAK
+    5.5's model providers open, and no exporters.
+  - **`build-deps.sh` splits into recipes:** `dev/deps/lib.sh` holds
+    the fetch-and-verify helpers, `dev/deps/recipes/` one file per
+    library. `deps.lock` gains a `verify` column: `upstream` when the
+    sha256 is the project's own, `self` when the project publishes none
+    and it was computed here.
+  - **Three bundle checks:** `check-provenance.py` fails on a library
+    from outside macTAK's own builds, on a Homebrew package not in
+    `dev/deps/homebrew-allowlist.txt` (shrinks each PR of #386), and on
+    Electron's prebuilt ANGLE; `check-closure.py` fails when one library
+    loads from both Homebrew and our builds; `check-bundle.py` warns
+    (doesn't fail) on a Mach-O file, jars included, built for a macOS
+    newer than 27.0. Each has an A/B test in `dev/deps/test-*.sh`, run
+    in CI.
+  - **On a dev Mac:** `app/bundle.sh` now needs ANGLE built from
+    source (`make angle-from-source`, about 14 GB once); a pair copied
+    from an Electron app fails the provenance check.
 - `AppDelegate.init`, the app's wiring, is split into named steps (audit
   S1, #381): the stores and the file-import setup become static factories
   in `AppDelegateSetup.swift`, the Data Packages list a factory too, and
