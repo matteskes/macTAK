@@ -20,32 +20,69 @@ static char g_javaHome[PATH_MAX];
 
 typedef jint (*CreateJavaVM_t)(JavaVM **, void **, void *);
 
-/* $JAVA_HOME (run.sh sets JDK 21), else `/usr/libexec/java_home -v 21`. Returns g_javaHome, or
- * NULL with err filled. */
-static const char *resolve_java_home(char *err, size_t errLen) {
+/* Whether <home>/release says this is an arm64 JDK of the major version
+ * `major` (JAVA_VERSION="<major>.…" and OS_ARCH="aarch64"). java_home's
+ * fallback to the default JDK is why we check the file, not just the path. */
+static int jdk_matches(const char *home, const char *major) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/release", home);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char prefix[64];
+    snprintf(prefix, sizeof prefix, "JAVA_VERSION=\"%s", major);
+    const size_t prefixLen = strlen(prefix);
+    const char *archLine = "OS_ARCH=\"aarch64\"";
+    const size_t archLen = strlen(archLine);
+    int version = 0, arch = 0;
+    char line[512];
+    while (fgets(line, sizeof line, f)) {
+        if (!version && strncmp(line, prefix, prefixLen) == 0) {
+            const char c = line[prefixLen];
+            version = (c == '.' || c == '"');
+        } else if (!arch && strncmp(line, archLine, archLen) == 0) {
+            char *end = line + archLen;
+            while (*end == '\n' || *end == '\r') end++;
+            arch = (*end == '\0');
+        }
+        if (version && arch) break;
+    }
+    fclose(f);
+    return version && arch;
+}
+
+const char *mactak_java_home(const char *major, int *missing, char *err, size_t errLen) {
+    *missing = 0;
+    if (!major || !*major) { snprintf(err, errLen, "bad JDK major version"); return NULL; }
+    for (const char *p = major; *p; p++) {
+        if (*p < '0' || *p > '9') { snprintf(err, errLen, "bad JDK major version"); return NULL; }
+    }
+
     const char *home = getenv("JAVA_HOME");
-    if (home && *home) {
+    if (home && *home && jdk_matches(home, major)) {
         snprintf(g_javaHome, sizeof g_javaHome, "%s", home);
         return g_javaHome;
     }
-    FILE *p = popen("/usr/libexec/java_home -v 21 2>/dev/null", "r");
+
+    char cmd[PATH_MAX];
+    snprintf(cmd, sizeof cmd, "/usr/libexec/java_home -F -v %s -a arm64 2>/dev/null", major);
+    FILE *p = popen(cmd, "r");
     if (!p) { snprintf(err, errLen, "could not run /usr/libexec/java_home"); return NULL; }
     char line[PATH_MAX] = {0};
     const char *got = fgets(line, sizeof line, p);
     const int rc = pclose(p);
-    if (!got || rc != 0) {
-        snprintf(err, errLen, "no JAVA_HOME and /usr/libexec/java_home -v 21 found nothing");
+    if (got && rc == 0) line[strcspn(line, "\n")] = '\0';
+    if (!got || rc != 0 || !*line || !jdk_matches(line, major)) {
+        *missing = 1;
+        snprintf(err, errLen,
+                 "no arm64 JDK %s found (JAVA_HOME, /usr/libexec/java_home -F -v %s -a arm64)",
+                 major, major);
         return NULL;
     }
-    line[strcspn(line, "\n")] = '\0';
     snprintf(g_javaHome, sizeof g_javaHome, "%s", line);
     return g_javaHome;
 }
 
-const char *mactak_find_libjli(char *err, size_t errLen) {
-    const char *home = resolve_java_home(err, errLen);
-    if (!home) return NULL;
-
+const char *mactak_find_libjli(const char *home, char *err, size_t errLen) {
     /* Probe order: the JDK 8 layout, the bundle copy, then the 9+ layout
      * that JDK 21 uses. First path that dlopens wins. */
     const char *rel[] = {
