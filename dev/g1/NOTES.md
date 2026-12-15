@@ -3707,3 +3707,66 @@ libraries), `app/bundle.sh` (no minos warning) and `test-app-bundle`,
 `test-check-*.sh`, the licence check (59 components),
 `deps-watch.py --check-lock` (18 pins) and `verify-signatures.sh` all
 pass.
+
+## G1.43 — glib, PCRE2, libintl and libmdb off Homebrew (2026-12-15, branch `deps/source-builds-d`, issue #386 PR d)
+
+Part d of #386 moves the engine's Access reader off Homebrew: MDB Tools'
+libmdb (5.5's `formats/msaccess`, which reads FalconView DRW and LPT
+files) and the glib stack it needs, glib with its PCRE2 and gettext's
+libintl. Versions are the Homebrew pins they replace; each tarball's
+sha256 matches Homebrew's formula, glib's also matches GNOME's
+`.sha256sum`. The licence inventory's glib row still said 2.90.1;
+Homebrew's pin and ours are 2.90.2.
+
+```text
+[deps] gettext 1.0: libintl only
+[deps] pcre2 10.49: 8-bit, no JIT
+[deps] glib 2.90.2: on our pcre2 and libintl
+[deps] mdbtools 1.0.1: libmdb only, on our glib
+[deps] OK: gettext pcre2 glib mdbtools minizip uriparser freexl boost-headers libkml assimp zstd xz libjpeg-turbo libwebp libtiff openjpeg sqlite geos librttopo proj gdal libspatialite in .../dev/deps/dist
+```
+
+**libintl comes from gettext 1.0** (the owner's choice on #386,
+2026-12-15, over glib's proxy-libintl stub). Only `gettext-runtime/intl`
+is built. NLS stays on: with `--disable-nls`, gettext builds its libintl
+and then doesn't install it, and glib's meson stops with "Dependency
+'intl' is required but not found". `--with-included-libintl` installs
+it; the recipe then checks that `libintl.8.dylib` is there. Only `intl`
+is built, not the top-level `gnulib-lib`, which is for gettext's
+programs and needs `libintl.h` installed first (the second build's
+failure); `intl` carries its own gnulib subset.
+
+**glib** is built with meson (meson joins the Brewfile as a build tool)
+with no NLS, introspection, tests, docs, man pages, dtrace or sysprof,
+on our PCRE2 and libintl and macOS's libffi, zlib and iconv. The SDK has
+libffi but no `libffi.pc`, so the recipe writes one into a build-only
+pkg-config directory. meson writes absolute install names; the recipe
+rewrites them to `@rpath` for every glib library, libgirepository too,
+which glib builds even with introspection off (the link check caught it
+in the fourth build).
+
+**PCRE2** is the 8-bit library only, with Unicode and without JIT.
+gettext and PCRE2 publish signatures, not checksums, so they are `gpg`
+pins: Bruno Haible's key for gettext and Nicholas Wilson's for PCRE2,
+each from keys.openpgp.org and matching the fingerprints Arch's
+PKGBUILDs list. MDB Tools publishes neither (`self`).
+
+**libmdb.** mdbtools' configure falls back to a bundled fake glib when it
+finds none; the local model's recipe grepped `config.log` for it, but
+the log always names both `FAKE_GLIB_TRUE` and `FAKE_GLIB_FALSE`, so it
+failed every build. The recipe now checks the result instead: libmdb
+must link `@rpath/libglib-2.0`.
+
+Every glib tool, libgirepository, `pcre2grep`, `pcre2test` and
+libpcre2-posix land in `dist` but don't ship: the bundle's Frameworks
+gain only `libintl.8`, `libpcre2-8.0`, `libglib-2.0.0` and `libmdb.3`.
+
+**Checks.** `check-closure.py`: 150 libraries, 4 Homebrew packages still
+loaded (abseil libxml2 openssl@3 protobuf), exactly the allowlist, down
+from 8. On the rebuilt engine, comms and GDAL Java bindings: the engine
+canaries, `make test`, `test-gdal-projection`, `test-gdal-network`,
+`test-render`, `dev/g4/test/falconview.sh` (DRW and LPT through our
+libmdb), `check-runtime` (provenance PASS, 134 libraries),
+`app/bundle.sh` and `test-app-bundle`, `test-check-*.sh`, the licence
+check (59 components), `deps-watch.py --check-lock` (22 pins),
+`verify-signatures.sh` (7 pins) and `test-deps-watch.sh` all pass.

@@ -324,6 +324,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - **SHA3-256 pins:** `deps.lock`'s `verify` column gains `sha3`, for
     sqlite.org's published SHA3-256; `verify-signatures.sh` checks it.
   - **Homebrew allowlist:** 11 packages down to 8.
+- Part d of #386: the engine's Access reader and its glib stack leave
+  Homebrew.
+  - **Built in `dev/deps`:** gettext 1.0's libintl, PCRE2 10.49, glib
+    2.90.2 and MDB Tools 1.0.1's libmdb, at the Homebrew pins they
+    replace (the licence inventory's glib row, still at 2.90.1, is
+    corrected). The engine finds glib in `dev/deps/dist` instead of
+    Homebrew.
+  - **Trimmed builds:** PCRE2 is 8-bit only with no JIT; glib has no
+    translations or introspection data; only libintl is built from
+    gettext and only libmdb from MDB Tools.
+  - **Build tool:** meson joins cmake, ninja and pkgconf in the Brewfile,
+    for glib's build.
+  - **Homebrew allowlist:** 8 packages down to 4: abseil, libxml2,
+    OpenSSL and protobuf.
 - `AppDelegate.init`, the app's wiring, is split into named steps (audit
   S1, #381): the stores and the file-import setup become static factories
   in `AppDelegateSetup.swift`, the Data Packages list a factory too, and

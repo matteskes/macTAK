@@ -5,9 +5,9 @@
 # SpatiaLite spatial indexes, the engine's GeoPackage reader) and column
 # metadata (GDAL's GeoPackage driver). API armor is a safety check, not a
 # feature. No FTS3/4/5, Geopoly, session, JSON, math functions or extension
-# loading: the engine, GDAL and PROJ use none of them, and libspatialite is
-# built with -DLOADABLE_EXTENSION (recipes/libspatialite.sh) so it links
-# without them too.
+# loading: the engine, GDAL and PROJ use none of them, and libspatialite does
+# not call the one load-extension entry point either (recipes/libspatialite.sh
+# patches it out), so it links without them too.
 build_sqlite() {
   log "sqlite $(pin sqlite | cut -d' ' -f1): R-tree and column metadata only"
   local src
