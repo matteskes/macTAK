@@ -4142,12 +4142,12 @@ limitations under the License.
    END OF TERMS AND CONDITIONS
 ```
 
-## GEOS — 3.15.0
+## GEOS — 3.15.1
 
 - SPDX / terms: LGPL-2.1-or-later
-- Origin: https://libgeos.org
-- Shipped as: Contents/Frameworks/libgeos.3.15.0.dylib + libgeos_c.1.dylib
-- Note: engine geometry; dynamically linked (LGPL section 4)
+- Origin: https://download.osgeo.org/geos/geos-3.15.1.tar.bz2
+- Shipped as: Contents/Frameworks/libgeos.3.15.1.dylib + libgeos_c.1.dylib
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; engine geometry; dynamically linked (LGPL section 4)
 
 ```text
                   GNU LESSER GENERAL PUBLIC LICENSE
@@ -7431,9 +7431,9 @@ DAMAGES.
 ## librttopo — 1.1.0
 
 - SPDX / terms: GPL-2.0-or-later
-- Origin: https://git.osgeo.org/gitea/rttopo/librttopo
+- Origin: https://download.osgeo.org/librttopo/src/librttopo-1.1.0.tar.gz
 - Shipped as: Contents/Frameworks/librttopo.1.dylib
-- Note: GPL-family: rides under macTAK's GPL-3.0 via its or-later clause; libspatialite topology
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; GPL-family: rides under macTAK's GPL-3.0 via its or-later clause; libspatialite topology
 
 ```text
                     GNU GENERAL PUBLIC LICENSE
@@ -10420,9 +10420,9 @@ EXHIBIT A -Mozilla Public License.
 ## SQLite — 3.55.0
 
 - SPDX / terms: blessing
-- Origin: https://www.sqlite.org
+- Origin: https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz
 - Shipped as: Contents/Frameworks/libsqlite3.dylib
-- Note: the one runtime for engine + GDAL + PROJ + SpatiaLite
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; the one runtime for engine + GDAL + PROJ + SpatiaLite
 
 ```text
 SQLite's license ("the blessing")

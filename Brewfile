@@ -11,8 +11,6 @@
 # (minizip, uriparser, freexl, libkml and assimp: dev/deps builds them from
 # upstream source, issue #386)
 # the engine
-brew "geos"
-brew "sqlite"            # one runtime for the process: engine, GDAL, PROJ, SpatiaLite
 brew "libxml2"
 brew "mdbtools"          # MS Access reader, with glib and its gettext and pcre2
 brew "glib"
@@ -23,7 +21,6 @@ brew "openssl@3"         # the process's one TLS library
 brew "protobuf"
 brew "abseil"            # protobuf's
 # macTAK's own GDAL/PROJ/libspatialite (dev/deps/build-deps.sh) link these
-brew "librttopo"         # libspatialite
 
 # --- build and test only
 brew "cmake"

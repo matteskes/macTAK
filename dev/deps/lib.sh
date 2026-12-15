@@ -18,8 +18,8 @@ fetch() {
   read -r _ sha url verify <<<"$(pin "$name")"
   [[ -n "$url" ]] || die "$name is not in $LOCK"
   case "$verify" in
-    upstream|gpg|self) ;;
-    *) die "$name: verify must be upstream, gpg or self in $LOCK" ;;
+    upstream|gpg|sha3|self) ;;
+    *) die "$name: verify must be upstream, gpg, sha3 or self in $LOCK" ;;
   esac
   tarball="$WORK/$(basename "$url")"
   if [[ ! -f "$tarball" ]] || ! echo "$sha  $tarball" | shasum -a 256 -c - >/dev/null 2>&1; then
@@ -44,7 +44,7 @@ rpath_ids() {
   done
 }
 
-SQLITE="$HB/opt/sqlite"
+SQLITE="$DIST"
 CMAKE_COMMON=(
   -G Ninja
   -DCMAKE_BUILD_TYPE=Release
@@ -54,8 +54,8 @@ CMAKE_COMMON=(
   -DCMAKE_OSX_ARCHITECTURES=arm64
   -DCMAKE_PREFIX_PATH="$DIST;$HB"
   -DBUILD_TESTING=OFF
-  # one sqlite for the whole process: Homebrew's, by its opt path, as the
-  # engine links it (dev/g1/build-native.sh)
+  # one sqlite for the whole process: this one (recipes/sqlite.sh), by full
+  # path, as the engine links it (dev/g1/build-native.sh)
   -DSQLite3_INCLUDE_DIR="$SQLITE/include"
   -DSQLite3_LIBRARY="$SQLITE/lib/libsqlite3.dylib"
 )

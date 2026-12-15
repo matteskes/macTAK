@@ -311,6 +311,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     alone; the deps-watch workflow runs it on every pull request that
     touches them.
   - **Homebrew allowlist:** 17 packages down to 11.
+- Part c of #386: sqlite, GEOS and librttopo leave Homebrew, so `dev/deps`
+  now takes no library from Homebrew, only its build tools.
+  - **Built in `dev/deps`:** sqlite 3.55.0, GEOS 3.15.1 and librttopo
+    1.1.0, at the Homebrew pins they replace. The engine, GDAL, PROJ and
+    libspatialite link these; the engine still pins sqlite by full path,
+    so the process keeps one sqlite.
+  - **sqlite has only what macTAK uses:** R-tree and column metadata.
+    Full-text search, Geopoly, sessions, JSON, math functions and
+    extension loading are left out; a received database that uses them
+    opens, but those tables or functions don't work.
+  - **SHA3-256 pins:** `deps.lock`'s `verify` column gains `sha3`, for
+    sqlite.org's published SHA3-256; `verify-signatures.sh` checks it.
+  - **Homebrew allowlist:** 11 packages down to 8.
 - `AppDelegate.init`, the app's wiring, is split into named steps (audit
   S1, #381): the stores and the file-import setup become static factories
   in `AppDelegateSetup.swift`, the Data Packages list a factory too, and

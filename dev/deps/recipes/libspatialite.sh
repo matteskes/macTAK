@@ -5,19 +5,28 @@
 # Configured as Homebrew's formula is (geocallbacks, rttopo), but without
 # libxml2: that is its XmlBLOB functions and its WFS client, whose HTTP calls
 # libxml2 2.15 removed (Homebrew patches them out). The engine uses neither.
-# Include paths are per package: a blanket $HB/include would put Homebrew's
-# installed spatialite headers ahead of these.
 build_libspatialite() {
   log "libspatialite $(pin libspatialite | cut -d' ' -f1): against this PROJ"
   src="$(fetch libspatialite)"
   (
     cd "$src"
-    export PKG_CONFIG_PATH="$DIST/lib/pkgconfig:$HB/opt/librttopo/lib/pkgconfig:$SQLITE/lib/pkgconfig"
-    export CPPFLAGS="-I$DIST/include -I$SQLITE/include -I$HB/opt/librttopo/include -I$HB/opt/geos/include"
-    export LDFLAGS="-L$DIST/lib -L$SQLITE/lib -L$HB/opt/librttopo/lib -L$HB/opt/geos/lib -Wl,-rpath,@loader_path"
+    # Our sqlite has no extension loading (recipes/sqlite.sh), so it doesn't
+    # export sqlite3_enable_load_extension. libspatialite calls it in one
+    # place: SqlProcExec's cloned connection turns extension loading on. Drop
+    # that call; the clone gets the same (absent) extension loading as every
+    # other connection. Not -DLOADABLE_EXTENSION, which would build the whole
+    # library as a loadable extension, calling sqlite through an
+    # sqlite3_api pointer nothing sets (dev/g1/NOTES.md §G1.42).
+    sp=src/stored_procedures/stored_procedures.c
+    [[ "$(grep -c 'sqlite3_enable_load_extension (handle, 1);' "$sp")" == 1 ]] \
+      || { echo "libspatialite: the sqlite3_enable_load_extension call moved; recheck $sp" >&2; exit 1; }
+    sed -i '' 's|sqlite3_enable_load_extension (handle, 1);|/* macTAK: no extension loading */|' "$sp"
+    export PKG_CONFIG_PATH="$DIST/lib/pkgconfig"
+    export CPPFLAGS="-I$DIST/include"
+    export LDFLAGS="-L$DIST/lib -Wl,-rpath,@loader_path"
     ./configure --prefix="$DIST" --disable-static --disable-examples \
       --enable-geocallbacks --enable-rttopo=yes --disable-libxml2 \
-      --with-geosconfig="$HB/opt/geos/bin/geos-config" \
+      --with-geosconfig="$DIST/bin/geos-config" \
       > "$WORK/spatialite-configure.log" 2>&1 || { tail -30 "$WORK/spatialite-configure.log" >&2; exit 1; }
     make -j "$JOBS" > "$WORK/spatialite-build.log" 2>&1 || { tail -30 "$WORK/spatialite-build.log" >&2; exit 1; }
     make install > /dev/null

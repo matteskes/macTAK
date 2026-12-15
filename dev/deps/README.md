@@ -3,7 +3,8 @@
 `build-deps.sh` builds the native libraries macTAK ships from the source
 tarballs pinned in `deps.lock` into `dev/deps/dist`: minizip, uriparser,
 freexl, libKML (with Boost's headers), assimp, zstd, liblzma (xz),
-libjpeg-turbo, libwebp, libtiff, OpenJPEG, PROJ, GDAL and libspatialite.
+libjpeg-turbo, libwebp, libtiff, OpenJPEG, sqlite, GEOS, librttopo, PROJ,
+GDAL and libspatialite.
 Issue #386 moves the rest off Homebrew the same way, a few libraries per PR;
 until it's done, `homebrew-allowlist.txt` names the Homebrew packages the
 app may still ship. `dev/g1/build-native.sh` runs it
@@ -30,13 +31,13 @@ This build:
   them all.
 - **keeps one PROJ and one sqlite in the process.** libspatialite is rebuilt
   against this PROJ; GDAL uses its internal libgeotiff, because Homebrew's
-  links Homebrew's PROJ. Everything links Homebrew's sqlite by its opt path,
+  links Homebrew's PROJ. Everything links this sqlite by its full path,
   as the engine does.
 - **pins the version.** A GDAL bump is one line in `deps.lock`.
 
-The libraries it still takes from Homebrew have no TLS: sqlite, geos and
-librttopo.
-Those, and every other Homebrew package the builds use or the app ships,
+It takes no library from Homebrew any more, only the build tools cmake,
+ninja and pkgconf. Those, and every Homebrew package the engine build uses
+or the app ships,
 are pinned in `Brewfile.lock.json`; `brew-pins.py` checks them before each
 build (#151; CONTRIBUTING.md, "Moving a Homebrew pin").
 
@@ -48,14 +49,17 @@ build (#151; CONTRIBUTING.md, "Moving a Homebrew pin").
 | libwebp | libwebp and libsharpyuv | libwebpmux, every tool, extras |
 | libtiff | every codec Homebrew's has: JPEG, WebP, zstd, LZMA and macOS's zlib, on the libraries above | libdeflate, JBIG, LERC, OpenGL, the C++ API, tools, tests |
 | OpenJPEG | the library only | the codec tools (and so libpng, libtiff, lcms2), JPIP, Java |
-| PROJ | libtiff above (grid files) | curl, network grids, apps |
+| sqlite | R-tree (GeoPackage and SpatiaLite indexes), column metadata (GDAL's GeoPackage driver), API armor | FTS3/4/5, Geopoly, session, JSON, math functions, extension loading, readline; the `sqlite3` shell is built for PROJ's build only and not shipped |
+| GEOS | the C and C++ libraries | `geosop`, benchmarks, docs, tests |
+| librttopo | GEOS above | static library |
+| PROJ | libtiff and sqlite above (grid files, `proj.db`) | curl, network grids, apps |
 | GDAL | the allowlisted drivers; internal libtiff, libgeotiff, libjpeg, libpng, giflib, json-c | curl, every other driver and library, GNM, apps, Python |
 | minizip | zlib 1.4's `contrib/minizip`, through a CMake wrapper (`minizip/CMakeLists.txt`), on macOS's zlib | everything else in zlib's tarball |
 | uriparser | | tests, docs, the `uriparse` tool |
 | freexl | | tests, examples |
 | libKML | minizip and uriparser above, Boost's headers | Java, Python and Swig bindings, tests, examples |
 | assimp | the OBJ, COLLADA and PLY importers (ATAK 5.5's model formats), macOS's zlib | every other importer, exporters, tools, tests |
-| libspatialite | PROJ above, geos, librttopo, freexl, minizip | libxml2 (its XmlBLOB functions and WFS client, which the engine doesn't use) |
+| libspatialite | PROJ, sqlite, GEOS, librttopo, freexl and minizip above | libxml2 (its XmlBLOB functions and WFS client, which the engine doesn't use) |
 
 The runtime needs only PROJ's `proj.db`, not Homebrew's 775 MB grid package:
 the engine adds the geoid itself (`GdalElevationChunk`).
@@ -65,14 +69,16 @@ the engine adds the geoid itself (`GdalElevationChunk`).
 `fetch` in `lib.sh` downloads each tarball and refuses it unless its sha256
 is the one in `deps.lock`. Where that sha256 comes from is the lock's
 `verify` column (issue #386): `upstream` when the project publishes it,
-`gpg` when the project signs its tarballs instead, `self` when it publishes
-neither. For `gpg` pins, the project's public key is committed in `keys/`
+`gpg` when the project signs its tarballs instead, `sha3` when it publishes
+a SHA3-256 instead (sqlite.org), `self` when it publishes none of those. For `gpg` pins, the project's public key is committed in `keys/`
 and its signature in `sigs/`; `verify-signatures.sh` downloads each such
 tarball and checks the signature with `gpgv` against that key alone. It
 runs in the deps-watch workflow on Ubuntu, since macOS has no `gpgv`; run
 it locally after changing a `gpg` pin (it needs Homebrew's `gnupg`). Each
 key's fingerprint was checked against a second source when it was added
-(dev/g1/NOTES.md §G1.41).
+(dev/g1/NOTES.md §G1.41). For `sha3` pins, upstream's SHA3-256 is committed
+as `sigs/<tarball>.sha3-256`, and the same script checks the downloaded
+tarball against it (§G1.42).
 
 ## The guards
 
@@ -112,7 +118,7 @@ the order of `RECIPES`.
 
 Each `deps.lock` line is `name version sha256 url verify cpe anitya
 search`. `verify` says where the sha256 came from: `upstream` when the
-project publishes it (zlib, Boost), `self` when it publishes none, or only
+project publishes it (zlib, Boost), `gpg` or `sha3` as above, `self` when it publishes none, or only
 an md5, and the sha256 was computed here from the tarball at the URL. The
 last three are for the dependency watch below.
 

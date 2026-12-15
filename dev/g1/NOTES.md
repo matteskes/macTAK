@@ -3622,3 +3622,88 @@ GDAL Java bindings: the four engine canaries, `make test`,
 `check-runtime` (provenance PASS, 134 libraries), `app/bundle.sh` (no
 minos warning) and `test-app-bundle`, `test-check-*.sh`, the licence check
 (59 components) and `deps-watch.py --check-lock` (15 pins) all pass.
+
+## G1.42 — sqlite, GEOS and librttopo off Homebrew, and SHA3-256 pins (2026-12-14, branch `deps/source-builds-c`, issue #386 PR c)
+
+Part c of #386 moves the last three libraries `dev/deps` took from
+Homebrew: sqlite (one runtime for the engine, GDAL, PROJ and
+libspatialite), GEOS and librttopo. `build-deps.sh` now needs only
+Homebrew's cmake, ninja and pkgconf. Versions are the Brewfile pins they
+replace; each tarball's sha256 matches Homebrew's formula.
+
+```text
+[deps] sqlite 3.55.0: R-tree and column metadata only
+[deps] geos 3.15.1: the engine's, GDAL's and SpatiaLite's geometry library
+[deps] librttopo 1.1.0: SpatiaLite's topology library, on this GEOS
+[deps] OK: minizip uriparser freexl boost-headers libkml assimp zstd xz libjpeg-turbo libwebp libtiff openjpeg sqlite geos librttopo proj gdal libspatialite in .../dev/deps/dist
+```
+
+**sqlite has only what macTAK uses** (the owner's choice on #386,
+2026-12-14, over matching Homebrew's 14 options). A grep of the engine
+(`src/takkernel`), GDAL 3.13.3, PROJ 9.9.0 and libspatialite 5.1.0 found
+two features in use: the R-tree (GeoPackage and SpatiaLite spatial
+indexes, the engine's GeoPackage reader) and column metadata
+(`sqlite3_column_table_name`, GDAL's GeoPackage driver). Nothing calls
+FTS3/4/5, Geopoly, the session extension, dbstat, STAT4, the JSON or math
+functions, or `sqlite3_load_extension`; the engine calls `spatialite_init`
+directly rather than loading SpatiaLite as an extension. API armor
+(argument checks on the C API) is on too: a guard, not a feature.
+
+```text
+$ dist/bin/sqlite3 :memory: 'PRAGMA compile_options' (selected)
+ENABLE_API_ARMOR ENABLE_COLUMN_METADATA ENABLE_RTREE OMIT_JSON OMIT_LOAD_EXTENSION THREADSAFE=1
+```
+
+What a received database that uses the rest does, on a file Homebrew's
+sqlite wrote with a plain table, an R-tree and an FTS5 table: it opens,
+the plain table and the R-tree read, `integrity_check` says ok, and only
+the FTS5 table fails (`no such module: fts5`), as JSON functions would
+(`no such function: json`).
+
+**libspatialite's one extension-loading call.** Without extension loading
+our sqlite doesn't export `sqlite3_enable_load_extension`, and
+libspatialite calls it once: `SqlProcExec` opens a second connection to
+the same file and turns extension loading on in it
+(`src/stored_procedures/stored_procedures.c`). The local model's first
+recipe defined `-DLOADABLE_EXTENSION` for the whole build to skip that
+call. That flag builds libspatialite as a loadable extension
+(`headers/spatialite/sqlite.h` switches to `sqlite3ext.h`, calling
+sqlite through an `sqlite3_api` pointer nothing in macTAK sets);
+upstream's `Makefile.am`s set it only for the `mod_spatialite` copies.
+The recipe instead replaces that one call with a comment, and stops if
+the line isn't there exactly once, so a version bump that moves it is
+caught.
+
+**GEOS and librttopo.** GEOS is built with CMake, without `geosop`,
+benchmarks or docs; GDAL finds it through `GEOS_DIR` (its configure log
+names `dist`). librttopo comes from OSGeo's release tarball, which ships a
+ready `configure`; Homebrew builds Debian's git-export tarball instead,
+which needs autogen. The two have the same source files. Neither project
+publishes a checksum (`self`).
+
+**SHA3-256 pins.** sqlite.org publishes a SHA3-256 for each download, not
+a sha256 or a signature, so `deps.lock`'s `verify` column gains `sha3`
+(the owner's choice). Upstream's value is committed as
+`sigs/sqlite-autoconf-3550000.tar.gz.sha3-256`, and
+`verify-signatures.sh` recomputes it on the downloaded tarball in
+deps-watch's pin gate, next to the `gpg` pins.
+
+```text
+  ok   sqlite 3.55.0: SHA3-256 matches upstream's
+[signatures] PASS: 5 pins verified (gpg and sha3)
+```
+
+A/B: the committed value replaced by 64 zeros fails naming sqlite's
+SHA3-256 mismatch; a stray `sigs/stray.sha3-256` fails as an orphan.
+
+**Checks.** `check-closure.py` loads 8 Homebrew packages, exactly the
+allowlist (abseil gettext glib libxml2 mdbtools openssl@3 pcre2
+protobuf), down from 11; GDAL, PROJ, libspatialite and the engine link
+`dist`'s libsqlite3, and the bundle carries one libsqlite3, one GEOS and
+one librttopo. On the rebuilt engine, comms and GDAL Java bindings: the
+four engine canaries, `make test`, `test-gdal-projection`,
+`test-gdal-network`, `test-render`, `check-runtime` (provenance PASS, 134
+libraries), `app/bundle.sh` (no minos warning) and `test-app-bundle`,
+`test-check-*.sh`, the licence check (59 components),
+`deps-watch.py --check-lock` (18 pins) and `verify-signatures.sh` all
+pass.
