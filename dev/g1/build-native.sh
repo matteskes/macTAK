@@ -80,11 +80,11 @@ gzip -t "$TINYGLTF_TGZ" 2>/dev/null \
 compgen -G "$G1/jni-include/*.h" >/dev/null \
   || die "no JNI headers in $G1/jni-include — run dev/g1/kernel/build-kernel-jars.sh"
 # 5.5 adds mdbtools + glib (formats/msaccess; mdbtools.h includes glib.h)
-# and openssl@3 (the glue's libcurl client). GDAL, PROJ, libspatialite,
-# minizip and assimp (the ASSIMP scene SPI) are not Homebrew's: dev/deps
-# builds them from upstream source (below; issue #386), without curl or
-# OpenSSL 4.
-BREW_LINKED=(geos sqlite nlohmann-json googletest libxml2 mdbtools glib gettext pcre2 openssl@3)
+# and openssl@3 (the glue's libcurl client). sqlite, GEOS, GDAL, PROJ,
+# libspatialite, minizip and assimp (the ASSIMP scene SPI) are not Homebrew's:
+# dev/deps builds them from upstream source (below; issue #386), without curl
+# or OpenSSL 4.
+BREW_LINKED=(nlohmann-json googletest libxml2 mdbtools glib gettext pcre2 openssl@3)
 for f in "${BREW_LINKED[@]}"; do
   brew list --versions "$f" >/dev/null 2>&1 \
     || die "brew formula missing: $f
@@ -241,12 +241,12 @@ if(TARGET takengine)
 
     # Drop ttp-dist libs; GLESv2 -> stub; append sqlite3. Bare `sqlite3`
     # resolves to /usr/lib (system) and then COLLIDES with libspatialite's
-    # brew sqlite at runtime (two runtimes, SIGSEGV in findElementWithHash)
-    # — pin the full brew path so the whole process shares one sqlite.
+    # sqlite at runtime (two runtimes, SIGSEGV in findElementWithHash)
+    # — pin dev/deps' sqlite by full path so the whole process shares one.
     get_target_property(_libs takengine LINK_LIBRARIES)
     list(REMOVE_ITEM _libs las las_c charset GLESv2)
     list(APPEND _libs @GLES_LIB@)
-    list(APPEND _libs /opt/homebrew/opt/sqlite/lib/libsqlite3.dylib)
+    list(APPEND _libs @DEPS@/lib/libsqlite3.dylib)
     # libxml2 (KMLDriverDefinition2 style parsing): keg-only, full path =
     # the same runtime libgdal already loads. The G0 stub used to no-op
     # these 11 symbols silently (found when ANGLE replaced the stub).
@@ -371,7 +371,7 @@ if(TARGET takengine)
     target_link_directories(takenginejni PRIVATE @DEPS@/lib /opt/homebrew/lib)
     target_link_libraries(takenginejni PRIVATE takengine
         @GLES_LIB@
-        /opt/homebrew/opt/sqlite/lib/libsqlite3.dylib
+        @DEPS@/lib/libsqlite3.dylib
         gdal
         minizip
         # no curl here: jlibcurlhttpclientbuilder.cpp's calls reach

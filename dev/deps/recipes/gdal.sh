@@ -18,6 +18,7 @@ build_gdal() {
     -DGDAL_USE_INTERNAL_LIBS=ON \
     -DGDAL_USE_SQLITE3=ON \
     -DGDAL_USE_GEOS=ON \
+    -DGEOS_DIR="$DIST/lib/cmake/GEOS" \
     -DGDAL_USE_OPENJPEG=ON \
     -DOPENJPEG_INCLUDE_DIR="$DIST/include/openjpeg-2.5" \
     -DOPENJPEG_LIBRARY="$DIST/lib/libopenjp2.dylib" \
