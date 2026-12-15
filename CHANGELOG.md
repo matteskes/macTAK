@@ -17,7 +17,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   any other reason the map doesn't start. The README's new "Running
   macTAK" section names the prerequisite and the JDK tested (Azul Zulu
   21.0.13, arm64).
-
+- A dependency watch for the libraries macTAK builds from upstream
+  source (#389): each `dev/deps/deps.lock` pin names its NVD product, its
+  release-monitoring.org project and a search word. A pull request that
+  adds or changes a pin fails when NVD has a CVE for the new version,
+  unless `dev/deps/cve-waivers.txt` waives it until a review date. Every
+  Monday a job writes each pin's CVEs, the untagged CVEs that need a
+  reading, and newer upstream releases into one GitHub issue.
 - The mesh encryption key, part b (G5, #310), with ATAK 5.5's preference
   import:
   - **Mesh settings**: 5.5's "Configure AES-256 Mesh Encryption" dialog

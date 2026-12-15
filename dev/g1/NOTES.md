@@ -3469,3 +3469,79 @@ test-render`, `make test-gdal-projection` and the G4.2a family draw:
 
 **For a dev Mac:** `app/bundle.sh` now needs `make angle-from-source` once
 (CONTRIBUTING, Setup); the render tests still run on `make angle`'s pair.
+
+## G1.40 — the dependency watch: CVEs and stale pins in deps.lock (2026-12-14, branch `deps/deps-watch`, issue #389)
+
+Before this, nothing checked the native libraries the app ships for known
+CVEs. The Supply chain workflow's osv-scanner reads only the lockfile formats
+it knows, and its log shows three files: an old g0 spike `.pom` and two
+`requirements*.txt`. `dev/deps/deps-watch.py` now checks every `deps.lock`
+pin against NVD (CVEs) and release-monitoring.org (newer releases).
+
+**What each pin carries.** Three new `deps.lock` columns: `cpe` (NVD's
+`vendor:product`, or `-`), `anitya` (the project id) and `search` (a word).
+NVD has no product for libKML, PROJ or libspatialite, and it leaves new CVEs
+untagged for months ("Deferred"), so a CPE-only check would miss them. The
+owner chose CPE plus name search: a CVE whose CPE range covers the pin is
+**confirmed**; an untagged CVE whose description has the search word, as a
+whole word in any case, is **needs review**. Only confirmed CVEs fail a PR.
+Boost's word is `Boost.`, which matches NVD's `Boost.JSON` names but not
+the many WordPress "Boost" plugins: with plain `Boost` the live run listed
+23 review hits for the headers, with `Boost.` it lists 3.
+
+**Waivers** (owner): `dev/deps/cve-waivers.txt`, one line per CVE with the
+pin, a review date and a reason. Past the date the CVE counts again.
+
+**A bug the canary caught.** NVD wraps each record as `{"cve": {...}}`. The
+first draft read the wrapper, found no `configurations` and no
+`descriptions`, and reported every pin clean, live or in fixtures. The
+canary's A/B case failed on it (`exit 0, wanted 1`); `cves_in()` now unwraps.
+
+**The canary** (`dev/deps/test-deps-watch.sh`, fixtures, no network):
+
+```text
+[test-deps-watch] PASS: check-lock: a complete lock passes
+[test-deps-watch] PASS: check-lock: a line without the search column fails
+[test-deps-watch] PASS: check-lock: a waiver with a bad date fails
+[test-deps-watch] PASS: pr: adding foo 1.2.0 (CVE-2026-0001) fails
+[test-deps-watch] PASS: pr: adding the fixed foo 1.2.1 passes
+[test-deps-watch] PASS: pr: a waiver until 2027-01-31 lets foo 1.2.0 pass
+[test-deps-watch] PASS: pr: a waiver that lapsed on 2026-12-01 fails again
+[test-deps-watch] PASS: pr: a pin the PR didn't change is not checked
+[test-deps-watch] PASS: report: counts
+[test-deps-watch] PASS: report: confirmed, needs-review and stale sections; whole-word search
+[test-deps-watch] PASS: check-lock: dev/deps/deps.lock and cve-waivers.txt
+[test-deps-watch] all 11 cases passed
+```
+
+**Live A/B against NVD** (no key, so throttled to one request per 6.5 s).
+uriparser set back to 0.9.7 against this branch's lock:
+
+```text
+[deps-watch] FAIL: uriparser 0.9.7: CVE-2024-34402 (HIGH)
+[deps-watch] FAIL: uriparser 0.9.7: CVE-2024-34403 (MEDIUM)
+[deps-watch] FAIL: uriparser 0.9.7: CVE-2026-42371 (MEDIUM)
+[deps-watch] FAIL: uriparser 0.9.7: CVE-2026-44927 (LOW)
+[deps-watch] FAIL: uriparser 0.9.7: CVE-2026-44928 (LOW)
+```
+
+and the lock as committed, every pin treated as changed:
+`[deps-watch] PASS: 9 changed pins, no unwaived CVE`.
+
+**First live report** (2026-12-14): 0 confirmed, 68 need review, 2 stale
+(Boost 1.92.0 → 1.93.0, GDAL 3.13.3 → 3.13.4). The review hits worth reading:
+
+- libspatialite 5.1.0 (pin and latest release): CVE-2026-112048 and
+  CVE-2026-112052, WKB parser ring-count allocation and an integer overflow
+  in the point-count guard. No fixed release.
+- uriparser 1.0.3: CVE-2025-67899 says "through 0.9.9", so probably not
+  ours; CVE-2026-129438 is PHP's wrapper.
+- Boost.JSON 1.92.0: CVE-2026-136911 and CVE-2026-137071. libKML uses
+  Boost headers only for `scoped_ptr`/`intrusive_ptr`, not Boost.JSON.
+- assimp 6.0.6: 56 untagged 2026 CVEs, many fuzzer finds in importers we
+  don't build (only OBJ, COLLADA, PLY are on); the weekly issue lists them.
+
+The rest are word matches in other products (Django's `gis.gdal`,
+GeoServer, a Lean 4 "Proj"). The weekly job puts this report in one issue,
+edited in place; its "second run updates the same issue" can only be shown
+after merge, since `workflow_dispatch` needs the workflow on main.

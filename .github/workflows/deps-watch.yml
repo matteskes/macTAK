@@ -1,0 +1,89 @@
+# Dependency watch for dev/deps/deps.lock (issue #389): the pins macTAK
+# builds from upstream source get no security fixes from `brew upgrade`, so
+# this watches them instead.
+#
+# Two jobs:
+#
+# pin-gate (pull requests touching the lock, the waivers or the checker):
+# every pin has a CPE, an Anitya id and a search word (--check-lock); the
+# checker's canary passes against fixtures; and a pin the PR adds or
+# changes has no confirmed, unwaived CVE in NVD (--pr against the base
+# branch's lock). Untagged "needs review" CVEs and newer upstream releases
+# are printed, never fail. It runs without the NVD API key: PR code never
+# sees the secret, and NVD's keyless rate limit is enough for a few pins.
+#
+# report (weekly, and by hand): queries NVD by CPE and by search word, and
+# release-monitoring.org (Anitya), for every pin, and writes the result into
+# one open issue, titled below: edited when it exists, opened when it
+# doesn't. It never fails on findings, so main doesn't go red over a CVE
+# nobody introduced; it does fail when NVD or Anitya can't be reached, so a
+# silent "all clear" can't happen. Uses the NVD_API_KEY repository secret.
+name: Dependency watch
+
+on:
+  pull_request:
+    paths:
+      - 'dev/deps/deps.lock'
+      - 'dev/deps/cve-waivers.txt'
+      - 'dev/deps/deps-watch.py'
+      - 'dev/deps/test-deps-watch.sh'
+      - '.github/workflows/deps-watch.yml'
+  schedule:
+    - cron: '17 6 * * 1'  # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pin-gate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Every pin has cpe, anitya and search
+        run: python3 -I dev/deps/deps-watch.py --check-lock
+      - name: deps-watch canary (fixtures)
+        run: bash dev/deps/test-deps-watch.sh
+      - name: No added or changed pin with an unwaived CVE
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git show "origin/$BASE_REF:dev/deps/deps.lock" > "$RUNNER_TEMP/base-deps.lock" \
+            || : > "$RUNNER_TEMP/base-deps.lock"
+          python3 -I dev/deps/deps-watch.py --pr "$RUNNER_TEMP/base-deps.lock"
+
+  report:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Query NVD and Anitya for every pin
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: python3 -I dev/deps/deps-watch.py --report "$RUNNER_TEMP/deps-watch.md"
+      - name: Open or update the dependency-watch issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: 'Dependency watch: CVEs and stale pins in deps.lock'
+        run: |
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label dependencies \
+                  --search "in:title \"$TITLE\"" --json number,title \
+                  --jq "map(select(.title == env.TITLE)) | .[0].number // empty")
+          if [ -n "$num" ]; then
+            gh issue edit "$num" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/deps-watch.md"
+            echo "updated #$num"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --label dependencies \
+              --body-file "$RUNNER_TEMP/deps-watch.md"
+          fi
