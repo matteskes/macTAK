@@ -4572,3 +4572,63 @@ three lines don't touch.
 
 The full `make test-app` run at B: `Executed 528 tests, with 1 test
 skipped and 0 failures`.
+
+## JDK 21 is a user prerequisite (2026-12-14, branch `app/jdk21-prereq`, issue #388)
+
+macTAK doesn't ship a Java runtime (#386). Before this change, a Mac
+without JDK 21 showed a raw error string where the map should be, and the
+error went nowhere else.
+
+**Trap: `java_home -v` falls back.** `/usr/libexec/java_home -v 99`
+prints the default JDK and exits 0, so `JavaBoot` could start a JDK that
+wasn't 21 (on this Mac, Zulu 21 answered for every version asked).
+Only `-F` makes a version that isn't there an error (exit 1). `-a arm64`
+works; `-a aarch64` doesn't. `dev/jdk.sh` already guarded the same trap
+(dev/spike/g55/NOTES.md, trap 5).
+
+`mactak_java_home` (`app/Sources/CJavaBoot/jni_boot.c`) now picks the
+JDK in two steps, and `mactak_find_libjli` finds libjli in it as before:
+
+1. `$JAVA_HOME`, only if its `release` file says `JAVA_VERSION="21.`
+   (or exactly `"21"`) and `OS_ARCH="aarch64"`;
+2. otherwise `java_home -F -v 21 -a arm64`.
+
+When neither finds one, it reports the JDK as missing, and
+`JavaBoot.javaHome` throws `NoJDK`. `EngineHost` then shows
+`JDKMissingView` ("macTAK needs Java 21", Temurin and Zulu links, Quit),
+not the raw error. Every failed start, `NoJDK` or not, is now also
+written to stderr as `macTAK: the map didn't start: …`.
+
+The README's "Running macTAK" section lists the prerequisite, and the
+docs site picks it up from there.
+
+### Tests
+
+`JavaBootTests` uses fake `$JAVA_HOME` directories for JDK "98", which
+no machine has. A JDK 98 `$JAVA_HOME` is taken; an x86_64 one, a "980.1"
+one, and one asked for as 21 are not; with no `$JAVA_HOME`, 98 is
+`NoJDK`; a major of `21; true` is an error but not `NoJDK`; and with no
+`$JAVA_HOME`, JDK 21 is the one `java_home -F -v 21 -a arm64` names
+(skipped where there is none).
+
+A/B: the local model's first draft compared the release line against
+`JAVA_VERSION="` but over the length of `JAVA_VERSION="21`, so no
+`release` file ever matched. With it back,
+`testJavaHomeOfThatVersionIsTaken` and `testJDK21IsJavaHomesArm64One`
+fail; with the fix, all 7 pass. The test the model wrote instead only
+skipped under the bug.
+
+By hand, with the debug build:
+
+- `requiredMajor` set to "98" for one build: the window shows the panel,
+  and stderr has `macTAK: the map didn't start: no arm64 JDK 98 found
+  (JAVA_HOME, /usr/libexec/java_home -F -v 98 -a arm64)`.
+- With "21": the map starts and renders as on main. The `GL error 0x0501`
+  lines in the first frames appear on main's bundle too (9 there, 8 here,
+  in 20 s).
+
+A Mac with no JDK at all is checked in the clean VMPal VM, as part of
+issue #152 and #386 PR g.
+
+The full `swift test` run: `Executed 542 tests, with 2 tests skipped and
+0 failures`.

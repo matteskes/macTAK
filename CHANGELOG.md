@@ -10,6 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- When no JDK 21 for Apple silicon is installed, the app says so (#388):
+  a "macTAK needs Java 21" panel in place of the map, with links to
+  Eclipse Temurin 21 and Azul Zulu 21 and a Quit button, instead of the
+  raw `java_home` error. The error still goes to the console log, as does
+  any other reason the map doesn't start. The README's new "Running
+  macTAK" section names the prerequisite and the JDK tested (Azul Zulu
+  21.0.13, arm64).
+
 - The mesh encryption key, part b (G5, #310), with ATAK 5.5's preference
   import:
   - **Mesh settings**: 5.5's "Configure AES-256 Mesh Encryption" dialog
@@ -495,6 +503,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `THIRD-PARTY-NOTICES.md` name 3.55.0.
 
 ### Fixed
+
+- The app no longer starts a JDK other than 21 (#388).
+  `/usr/libexec/java_home -v 21` answers a version it can't match with
+  the default JDK and exit 0 (the trap `dev/jdk.sh` already guards), so
+  a Mac with only JDK 17 or 25 got that one. The app now asks
+  `java_home -F -v 21 -a arm64` and checks `JAVA_VERSION` and `OS_ARCH`
+  in the JDK's `release` file, for `$JAVA_HOME` too.
 
 - The engine's CMake configure no longer warns. The wrapper
   CMakeLists that `dev/g1/build-native.sh` generates asks for CMake

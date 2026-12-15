@@ -9,13 +9,20 @@
 #include <jni.h>
 #include <stddef.h>
 
-/* Locate, dlopen and bind JNI_CreateJavaVM from libjli.dylib.
- * Probes (NOTES §M3, verified 2026-11-05): $JAVA_HOME (run.sh sets JDK 21)
- * or /usr/libexec/java_home -v 21, then — relative to that home — the JDK 8
- * layout jre/lib/jli/libjli.dylib, its bundle copy
- * Contents/MacOS/libjli.dylib, and the JDK 9+ layout lib/libjli.dylib.
- * Returns the path that loaded (static storage), or NULL with err filled. */
-const char *mactak_find_libjli(char *err, size_t errLen);
+/* The home of an arm64 JDK whose major version is `major` (digits only, e.g.
+ * "21"): $JAVA_HOME when its release file says that version and OS_ARCH
+ * "aarch64", else `/usr/libexec/java_home -F -v <major> -a arm64`, checked
+ * the same way (java_home answers a version it can't match with the default
+ * JDK, unless -F). Returns the home (static storage), or NULL with err
+ * filled; *missing is set to 1 when no such JDK is installed, 0 otherwise. */
+const char *mactak_java_home(const char *major, int *missing, char *err, size_t errLen);
+
+/* dlopen libjli.dylib under javaHome (the probe list as before, NOTES §M3,
+ * verified 2026-11-05: the JDK 8 layout jre/lib/jli/libjli.dylib, its bundle
+ * copy Contents/MacOS/libjli.dylib, and the JDK 9+ layout lib/libjli.dylib)
+ * and bind JNI_CreateJavaVM. Returns the path that loaded (static storage),
+ * or NULL with err filled. */
+const char *mactak_find_libjli(const char *javaHome, char *err, size_t errLen);
 
 /* Create the JVM with the given options (char* strings; copied by
  * JNI_CreateJavaVM, but must stay valid for the duration of the call).
