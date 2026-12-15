@@ -18,8 +18,8 @@ fetch() {
   read -r _ sha url verify <<<"$(pin "$name")"
   [[ -n "$url" ]] || die "$name is not in $LOCK"
   case "$verify" in
-    upstream|self) ;;
-    *) die "$name: verify must be upstream or self in $LOCK" ;;
+    upstream|gpg|self) ;;
+    *) die "$name: verify must be upstream, gpg or self in $LOCK" ;;
   esac
   tarball="$WORK/$(basename "$url")"
   if [[ ! -f "$tarball" ]] || ! echo "$sha  $tarball" | shasum -a 256 -c - >/dev/null 2>&1; then

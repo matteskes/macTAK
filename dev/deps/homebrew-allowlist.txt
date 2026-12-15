@@ -7,16 +7,10 @@ abseil
 geos
 gettext
 glib
-jpeg-turbo
 librttopo
-libtiff
 libxml2
 mdbtools
-openjpeg
 openssl@3
 pcre2
 protobuf
 sqlite
-webp
-xz
-zstd

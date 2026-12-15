@@ -7,22 +7,16 @@
     "gettext": "1.0",
     "glib": "2.90.2",
     "googletest": "1.18.0",
-    "jpeg-turbo": "3.2.1",
     "librttopo": "1.1.0",
-    "libtiff": "4.7.2",
     "libxml2": "2.15.4",
     "mdbtools": "1.0.1_1",
     "ninja": "1.13.2",
     "nlohmann-json": "3.12.0",
-    "openjpeg": "2.5.4_1",
     "openssl@3": "3.5.10",
     "pcre2": "10.49",
     "pkgconf": "3.0.11",
     "protobuf": "37.0",
     "sqlite": "3.55.0",
-    "swig": "4.5.1",
-    "webp": "1.6.0",
-    "xz": "5.8.5",
-    "zstd": "1.6.0"
+    "swig": "4.5.1"
   }
 }

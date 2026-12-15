@@ -295,6 +295,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - **On a dev Mac:** `app/bundle.sh` now needs ANGLE built from
     source (`make angle-from-source`, about 14 GB once); a pair copied
     from an Electron app fails the provenance check.
+- Part b of #386: the compression and image libraries leave Homebrew.
+  - **Built in `dev/deps`:** zstd, liblzma (xz), libjpeg-turbo, libwebp,
+    libtiff and OpenJPEG, at the Homebrew pins they replace. libtiff keeps
+    every codec Homebrew's has (JPEG, WebP, zstd, LZMA, zlib), now on
+    these builds; PROJ reads its grids through it and GDAL's JPEG 2000
+    driver links this OpenJPEG. Only libraries ship: no command-line
+    tools (so none of xz's GPL tools), and zstd without its pre-0.8
+    legacy formats.
+  - **Signed tarballs:** `deps.lock`'s `verify` column gains `gpg`, for
+    projects that sign their releases instead of publishing a sha256
+    (xz, libjpeg-turbo, libwebp, libtiff). Their keys are in
+    `dev/deps/keys/`, their signatures in `dev/deps/sigs/`, and
+    `dev/deps/verify-signatures.sh` checks each against its own key
+    alone; the deps-watch workflow runs it on every pull request that
+    touches them.
+  - **Homebrew allowlist:** 17 packages down to 11.
 - `AppDelegate.init`, the app's wiring, is split into named steps (audit
   S1, #381): the stores and the file-import setup become static factories
   in `AppDelegateSetup.swift`, the Data Packages list a factory too, and

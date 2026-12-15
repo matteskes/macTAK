@@ -2,7 +2,8 @@
 
 `build-deps.sh` builds the native libraries macTAK ships from the source
 tarballs pinned in `deps.lock` into `dev/deps/dist`: minizip, uriparser,
-freexl, libKML (with Boost's headers), assimp, PROJ, GDAL and libspatialite.
+freexl, libKML (with Boost's headers), assimp, zstd, liblzma (xz),
+libjpeg-turbo, libwebp, libtiff, OpenJPEG, PROJ, GDAL and libspatialite.
 Issue #386 moves the rest off Homebrew the same way, a few libraries per PR;
 until it's done, `homebrew-allowlist.txt` names the Homebrew packages the
 app may still ship. `dev/g1/build-native.sh` runs it
@@ -33,15 +34,21 @@ This build:
   as the engine does.
 - **pins the version.** A GDAL bump is one line in `deps.lock`.
 
-The libraries it still takes from Homebrew have no TLS: sqlite, geos,
-libtiff, openjpeg and librttopo.
+The libraries it still takes from Homebrew have no TLS: sqlite, geos and
+librttopo.
 Those, and every other Homebrew package the builds use or the app ships,
 are pinned in `Brewfile.lock.json`; `brew-pins.py` checks them before each
 build (#151; CONTRIBUTING.md, "Moving a Homebrew pin").
 
 | Library | Built with | Left out |
 |---|---|---|
-| PROJ | libtiff (grid files) | curl, network grids, apps |
+| zstd | the library only | legacy (pre-0.8) frame decoding, the `zstd` tool, contrib, tests |
+| xz | liblzma only (0BSD) | the GPL `xz`, `xzdec`, `lzmadec` and `lzmainfo` tools, scripts, NLS, docs |
+| libjpeg-turbo | libjpeg.8 (the jpeg8 ABI) | the TurboJPEG API, tools, tests |
+| libwebp | libwebp and libsharpyuv | libwebpmux, every tool, extras |
+| libtiff | every codec Homebrew's has: JPEG, WebP, zstd, LZMA and macOS's zlib, on the libraries above | libdeflate, JBIG, LERC, OpenGL, the C++ API, tools, tests |
+| OpenJPEG | the library only | the codec tools (and so libpng, libtiff, lcms2), JPIP, Java |
+| PROJ | libtiff above (grid files) | curl, network grids, apps |
 | GDAL | the allowlisted drivers; internal libtiff, libgeotiff, libjpeg, libpng, giflib, json-c | curl, every other driver and library, GNM, apps, Python |
 | minizip | zlib 1.4's `contrib/minizip`, through a CMake wrapper (`minizip/CMakeLists.txt`), on macOS's zlib | everything else in zlib's tarball |
 | uriparser | | tests, docs, the `uriparse` tool |
@@ -52,6 +59,20 @@ build (#151; CONTRIBUTING.md, "Moving a Homebrew pin").
 
 The runtime needs only PROJ's `proj.db`, not Homebrew's 775 MB grid package:
 the engine adds the geoid itself (`GdalElevationChunk`).
+
+## Checking downloads
+
+`fetch` in `lib.sh` downloads each tarball and refuses it unless its sha256
+is the one in `deps.lock`. Where that sha256 comes from is the lock's
+`verify` column (issue #386): `upstream` when the project publishes it,
+`gpg` when the project signs its tarballs instead, `self` when it publishes
+neither. For `gpg` pins, the project's public key is committed in `keys/`
+and its signature in `sigs/`; `verify-signatures.sh` downloads each such
+tarball and checks the signature with `gpgv` against that key alone. It
+runs in the deps-watch workflow on Ubuntu, since macOS has no `gpgv`; run
+it locally after changing a `gpg` pin (it needs Homebrew's `gnupg`). Each
+key's fingerprint was checked against a second source when it was added
+(dev/g1/NOTES.md §G1.41).
 
 ## The guards
 
