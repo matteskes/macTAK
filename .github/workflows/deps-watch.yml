@@ -4,9 +4,13 @@
 #
 # Two jobs:
 #
-# pin-gate (pull requests touching the lock, the waivers or the checker):
-# every pin has a CPE, an Anitya id and a search word (--check-lock); the
-# checker's canary passes against fixtures; and a pin the PR adds or
+# pin-gate (pull requests touching the lock, the waivers, the keys and
+# signatures or the checkers): every pin has a CPE, an Anitya id and a
+# search word (--check-lock); every `gpg` pin's tarball has the pinned
+# sha256 and a good signature from the key pinned in dev/deps/keys
+# (verify-signatures.sh: Ubuntu ships gpgv, macOS doesn't, so the check
+# lives here and not in the macOS build); the checker's canary passes
+# against fixtures; and a pin the PR adds or
 # changes has no confirmed, unwaived CVE in NVD (--pr against the base
 # branch's lock). Untagged "needs review" CVEs and newer upstream releases
 # are printed, never fail. It runs without the NVD API key: PR code never
@@ -25,6 +29,9 @@ on:
     paths:
       - 'dev/deps/deps.lock'
       - 'dev/deps/cve-waivers.txt'
+      - 'dev/deps/keys/**'
+      - 'dev/deps/sigs/**'
+      - 'dev/deps/verify-signatures.sh'
       - 'dev/deps/deps-watch.py'
       - 'dev/deps/test-deps-watch.sh'
       - '.github/workflows/deps-watch.yml'
@@ -47,6 +54,8 @@ jobs:
           persist-credentials: false
       - name: Every pin has cpe, anitya and search
         run: python3 -I dev/deps/deps-watch.py --check-lock
+      - name: gpg pins verify against the pinned keys
+        run: bash dev/deps/verify-signatures.sh
       - name: deps-watch canary (fixtures)
         run: bash dev/deps/test-deps-watch.sh
       - name: No added or changed pin with an unwaived CVE

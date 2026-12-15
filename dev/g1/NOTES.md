@@ -3545,3 +3545,80 @@ The rest are word matches in other products (Django's `gis.gdal`,
 GeoServer, a Lean 4 "Proj"). The weekly job puts this report in one issue,
 edited in place; its "second run updates the same issue" can only be shown
 after merge, since `workflow_dispatch` needs the workflow on main.
+
+## G1.41 — the compression and image libraries off Homebrew, and signed tarballs (2026-12-14, branch `deps/source-builds-b`, issue #386 PR b)
+
+Part b of #386 moves the six libraries libtiff and GDAL's JPEG 2000 driver
+stand on: zstd, liblzma (xz), libjpeg-turbo, libwebp, libtiff and
+OpenJPEG. Scope is the owner's (#386, 2026-12-14): all six, with libtiff
+keeping every codec Homebrew's has, rather than a libtiff with only Deflate
+and LZW that would have let four of them go. Versions are the Brewfile pins
+they replace; each tarball's sha256 matches Homebrew's formula.
+
+```text
+[deps] zstd 1.6.0: only libtiff links it
+[deps] xz 5.8.5: liblzma only, no GPL tools
+[deps] libjpeg-turbo 3.2.1: libjpeg.8 for libtiff
+[deps] libwebp 1.6.0: libwebp and libsharpyuv for libtiff
+[deps] libtiff 4.7.2: PROJ's grid reader
+[deps] openjpeg 2.5.4: the library for GDAL's JP2OpenJPEG
+[deps] OK: minizip uriparser freexl boost-headers libkml assimp zstd xz libjpeg-turbo libwebp libtiff openjpeg proj gdal libspatialite in .../dev/deps/dist
+```
+
+**What's left out**, against Homebrew's formulas: every command-line tool
+(so none of xz's GPL tools ship, only the 0BSD liblzma), zstd's legacy
+(pre-0.8) frame decoding, which no TIFF carries, the TurboJPEG API,
+libwebpmux, and OpenJPEG's codec tools, which are what pull libpng, libtiff
+and lcms2 into Homebrew's build. xz is built with CMake, not autotools.
+
+**libtiff found our codecs by luck at first.** The first recipe named
+`JPEG_LIBRARY`, `LZMA_LIBRARY`, `WEBP_LIBRARY` and `ZSTD_LIBRARY`; CMake
+listed all of them under "Manually-specified variables were not used". It
+still linked our copies, only because `CMAKE_PREFIX_PATH` puts `dist`
+before Homebrew. libtiff's find modules read `LIBLZMA_*`, `WebP_*` and
+`ZSTD_LIBRARY_RELEASE` (`cmake/Find*.cmake`), and JPEG comes through
+libjpeg-turbo's CMake package (`libjpeg-turbo_DIR`); the recipe now names
+those, and stops CMake probing Homebrew's libdeflate and LERC, which are
+off. The configure log now lists only the shared `SQLite3_*` variables as
+unused. The link check in `build-deps.sh` also fails on a Homebrew copy of
+any of the six.
+
+**Signed tarballs.** Four of the six projects publish a signature, not a
+sha256, so `deps.lock`'s `verify` column gains `gpg`: the build still
+checks the pinned sha256, and `dev/deps/verify-signatures.sh` shows that
+sha256 is of a tarball upstream signed. It verifies each with `gpgv`
+against that pin's key alone, in a throwaway `GNUPGHOME`, and fails on a
+key or signature no pin uses. It runs in deps-watch's pin gate on Ubuntu,
+which has `gpgv`; macOS doesn't, so not in the build. Each key's
+fingerprint was checked against a second source:
+
+| Pin | Key | Checked against |
+|---|---|---|
+| xz | `3690 C240 CE51 B467 0D30 AD1C 38EE 757D 6918 4620` (Lasse Collin) | tukaani.org; Debian's packaged key |
+| libjpeg-turbo | `0338 C8D8 D9FD A62C F9C4 21BD 7EC2 DBB6 F4DB F434` | libjpeg-turbo.org; Debian's packaged key |
+| libwebp | `6B0E 6B70 976D E303 EDF2 F601 F9C3 D6BD B823 2B5D` | keyserver.ubuntu.com; Debian's packaged key |
+| libtiff | `B1FA 7D81 EEB8 E663 9917 8B97 33EB BFC4 7B3D D87D` (Even Rouault) | keys.openpgp.org; Arch's `validpgpkeys` |
+
+zstd publishes a `.sha256` (`upstream`); OpenJPEG publishes neither
+(`self`; its GitHub archive's sha256 matches Homebrew's and Arch's).
+
+```text
+  ok   xz 5.8.5: signed by "Lasse Collin <lasse.collin@tukaani.org>"
+  ok   libjpeg-turbo 3.2.1: signed by "The libjpeg-turbo Project (Signing key for official binaries) <information@libjpeg-turbo.org>"
+  ok   libwebp 1.6.0: signed by "WebP release signing key <webp-discuss@webmproject.org>"
+  ok   libtiff 4.7.2: signed by "Even Rouault <even.rouault@spatialys.com>"
+[signatures] PASS: 4 gpg pins verified
+```
+
+A/B: libtiff's signature swapped for xz's fails naming libtiff; xz's key in
+place of libwebp's fails naming libwebp, and a stray file in `sigs/` fails
+as an orphan.
+
+**Checks.** `check-closure.py` loads 11 Homebrew packages, exactly the
+allowlist (abseil geos gettext glib librttopo libxml2 mdbtools openssl@3
+pcre2 protobuf sqlite), down from 17. On the rebuilt engine, comms and
+GDAL Java bindings: the four engine canaries, `make test`,
+`test-gdal-projection`, `test-gdal-network`, `test-render`,
+`check-runtime` (provenance PASS, 134 libraries), `app/bundle.sh` (no
+minos warning) and `test-app-bundle`, `test-check-*.sh`, the licence check
+(59 components) and `deps-watch.py --check-lock` (15 pins) all pass.

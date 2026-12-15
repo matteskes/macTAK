@@ -6766,9 +6766,9 @@ are in the public domain, per the kXML 2 project's Maven metadata.
 ## libjpeg-turbo — 3.2.1
 
 - SPDX / terms: IJG AND Zlib AND BSD-3-Clause
-- Origin: https://github.com/libjpeg-turbo/libjpeg-turbo
+- Origin: https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.1/libjpeg-turbo-3.2.1.tar.gz
 - Shipped as: Contents/Frameworks/libjpeg.8.dylib
-- Note: GDAL/PROJ imagery codecs
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; libtiff's JPEG codec
 
 ```text
 libjpeg-turbo Licenses
@@ -7780,8 +7780,9 @@ Public License instead of this License.
 ## libtiff — 4.7.2
 
 - SPDX / terms: libtiff
-- Origin: https://libtiff.gitlab.io/libtiff/
+- Origin: https://download.osgeo.org/libtiff/tiff-4.7.2.tar.gz
 - Shipped as: Contents/Frameworks/libtiff.6.dylib
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; PROJ's grid reader
 
 ```text
 # LibTIFF license
@@ -7838,8 +7839,9 @@ WARRANTIES OF MERCHANTIBILITY AND FITNESS FOR A PARTICULAR PURPOSE.
 ## libwebp (+SharpYUV) — 1.6.0
 
 - SPDX / terms: BSD-3-Clause
-- Origin: https://chromium.googlesource.com/webm/libwebp
+- Origin: https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz
 - Shipped as: Contents/Frameworks/libwebp.7.dylib + libsharpyuv.0.dylib
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; libtiff's WebP codec
 
 ```text
 Copyright (c) 2010, Google Inc. All rights reserved.
@@ -9507,9 +9509,9 @@ Public License instead of this License.
 ## OpenJPEG — 2.5.4
 
 - SPDX / terms: BSD-2-Clause
-- Origin: https://github.com/uclouvain/openjpeg
+- Origin: https://github.com/uclouvain/openjpeg/archive/refs/tags/v2.5.4.tar.gz
 - Shipped as: Contents/Frameworks/libopenjp2.7.dylib
-- Note: JP2 codec (GDAL)
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; JP2 codec (GDAL)
 
 ```text
 /*
@@ -11857,9 +11859,9 @@ OF THE POSSIBILITY OF SUCH DAMAGE.
 ## xz (liblzma) — 5.8.5
 
 - SPDX / terms: 0BSD
-- Origin: https://tukaani.org/xz/
+- Origin: https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz
 - Shipped as: Contents/Frameworks/liblzma.5.dylib
-- Note: only liblzma (0BSD) ships; the GPL xz CLI does not
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; only liblzma (0BSD) is built and ships; the GPL xz tools are not built
 
 ```text
 Permission to use, copy, modify, and/or distribute this
@@ -11875,12 +11877,12 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-## zstd — 1.5.7
+## zstd — 1.6.0
 
 - SPDX / terms: BSD-3-Clause OR GPL-2.0-only (plus BSD-2-Clause and MIT)
-- Origin: https://github.com/facebook/zstd
+- Origin: https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz
 - Shipped as: Contents/Frameworks/libzstd.1.dylib
-- Note: the BSD-3-Clause option is the one taken
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; the BSD-3-Clause option is the one taken
 
 ```text
 BSD License

@@ -19,6 +19,8 @@ build_gdal() {
     -DGDAL_USE_SQLITE3=ON \
     -DGDAL_USE_GEOS=ON \
     -DGDAL_USE_OPENJPEG=ON \
+    -DOPENJPEG_INCLUDE_DIR="$DIST/include/openjpeg-2.5" \
+    -DOPENJPEG_LIBRARY="$DIST/lib/libopenjp2.dylib" \
     -DGDAL_USE_LIBKML=ON \
     -DCMAKE_CXX_FLAGS="-isystem $BOOST_HEADERS" \
     -DGDAL_USE_EXPAT=ON \

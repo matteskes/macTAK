@@ -4,8 +4,14 @@
 # checked by the closure and driver guards (dev/deps/README.md).
 #
 # verify: upstream: the sha256 is the one the project publishes itself;
-#         self: the project publishes no sha256 (or only an md5), so the sha256
-#               was computed here from the tarball fetched from the url (issue #386).
+#         gpg: the project signs the tarball with OpenPGP instead of publishing
+#              a sha256: its signature is dev/deps/sigs/<tarball>.sig (or .asc),
+#              made by the key in dev/deps/keys/<name>.asc, and
+#              dev/deps/verify-signatures.sh checks it; the sha256 here is
+#              the one of the tarball that signature verifies;
+#         self: the project publishes no sha256 and no signature (or only an
+#               md5), so the sha256 was computed here from the tarball fetched
+#               from the url (issue #386).
 #
 # cpe, anitya, search: what dev/deps/deps-watch.py checks the pin against
 #   (issue #389). cpe is NVD's vendor:product, or - where NVD has none;
@@ -22,6 +28,12 @@ freexl           2.0.0    176705f1de58ab7c1eebbf5c6de46ab76fcd8b856508dbd28f5648
 boost-headers    1.92.0   c4a3b310ddd2472416e091067166b0713be97c63f38c212c484ada022fd296ce  https://archives.boost.io/release/1.92.0/source/boost_1_92_0.tar.gz  upstream  boost:boost  6845  Boost.
 libkml           1.3.0    8892439e5570091965aaffe30b08631fdf7ca7f81f6495b4648f0950d7ea7963  https://github.com/libkml/libkml/archive/refs/tags/1.3.0.tar.gz  self  -  10558  libkml
 assimp           6.0.6    5f7ed412b76575621df0525a762b31da5874afff352b3a890c6308db4ac7204c  https://github.com/assimp/assimp/archive/refs/tags/v6.0.6.tar.gz  self  assimp:assimp  6988  assimp
+zstd             1.6.0    2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8  https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz  upstream  facebook:zstandard  12083  zstd
+xz               5.8.5    7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789  https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz  gpg  tukaani:xz  5277  xz
+libjpeg-turbo    3.2.1    c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f  https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.1/libjpeg-turbo-3.2.1.tar.gz  gpg  libjpeg-turbo:libjpeg-turbo  1648  libjpeg-turbo
+libwebp          1.6.0    e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564  https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz  gpg  webmproject:libwebp  1761  libwebp
+libtiff          4.7.2    672bd7d10aee4606171afb864f3570b83340f6a33e2c186dc0512f7145ffdf6a  https://download.osgeo.org/libtiff/tiff-4.7.2.tar.gz  gpg  libtiff:libtiff  1738  libtiff
+openjpeg         2.5.4    a695fbe19c0165f295a8531b1e4e855cd94d0875d2f88ec4b61080677e27188a  https://github.com/uclouvain/openjpeg/archive/refs/tags/v2.5.4.tar.gz  self  uclouvain:openjpeg  2550  OpenJPEG
 proj             9.9.0    791a0610547eeabb17006cfd49cdbd2034f3240f47ed5e88a1031811f4e2bcf3  https://github.com/OSGeo/PROJ/releases/download/9.9.0/proj-9.9.0.tar.gz  self  -  9463  PROJ
 gdal             3.13.3   5e0c388d83da2d686cc00a40272882432cdb54edff43d4af173e532844a0a0ea  https://github.com/OSGeo/gdal/releases/download/v3.13.3/gdal-3.13.3.tar.gz  self  osgeo:gdal  881  GDAL
 libspatialite    5.1.0    43be2dd349daffe016dd1400c5d11285828c22fea35ca5109f21f3ed50605080  https://www.gaia-gis.it/gaia-sins/libspatialite-sources/libspatialite-5.1.0.tar.gz  self  -  1723  libspatialite

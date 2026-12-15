@@ -23,12 +23,6 @@ brew "openssl@3"         # the process's one TLS library
 brew "protobuf"
 brew "abseil"            # protobuf's
 # macTAK's own GDAL/PROJ/libspatialite (dev/deps/build-deps.sh) link these
-brew "libtiff"           # PROJ's grid files, with jpeg-turbo, webp, xz and zstd
-brew "jpeg-turbo"
-brew "webp"
-brew "xz"
-brew "zstd"
-brew "openjpeg"          # JP2OpenJPEG
 brew "librttopo"         # libspatialite
 
 # --- build and test only
