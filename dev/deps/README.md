@@ -89,10 +89,42 @@ a `deps.lock` tarball, checks its sha256 and unpacks it) and
 `recipes/<name>.sh` has one `build_<name>` function per library, run in
 the order of `RECIPES`.
 
-Each `deps.lock` line is `name version sha256 url verify`. `verify` says
-where the sha256 came from: `upstream` when the project publishes it
-(zlib, Boost), `self` when it publishes none, or only an md5, and the
-sha256 was computed here from the tarball at the URL.
+Each `deps.lock` line is `name version sha256 url verify cpe anitya
+search`. `verify` says where the sha256 came from: `upstream` when the
+project publishes it (zlib, Boost), `self` when it publishes none, or only
+an md5, and the sha256 was computed here from the tarball at the URL. The
+last three are for the dependency watch below.
+
+## The dependency watch
+
+`brew upgrade` no longer brings these libraries' security fixes, so
+`deps-watch.py` (issue #389) checks each pin against NVD and
+release-monitoring.org (Anitya), in `.github/workflows/deps-watch.yml`:
+
+- **`cpe`:** NVD's `vendor:product` for the library, or `-` where NVD has
+  none (libKML, PROJ, libspatialite). CVEs whose CPE ranges include the
+  pinned version are **confirmed**.
+- **`search`:** a word NVD's untagged CVEs are searched for. NVD leaves new
+  CVEs without CPE data for weeks or months ("Awaiting Analysis",
+  "Deferred"); one whose description has the word, as a whole word in any
+  case, is listed as **needs review**: it may or may not affect the
+  pin, and someone has to read it.
+- **`anitya`:** the project's release-monitoring.org id; a pin behind its
+  latest stable release is **stale**.
+
+`--check-lock` fails on a pin line without the three columns. On a pull
+request that adds or changes a pin, `--pr` fails when the new pin has a
+confirmed CVE; needs-review CVEs and staleness are printed, never fail.
+Weekly (Mondays) and by hand (`workflow_dispatch`), `--report` writes every
+pin's findings into one open issue, "Dependency watch: CVEs and stale pins
+in deps.lock", edited in place each run. Bumps stay manual: one PR per pin,
+with the sha256 checked as above. `test-deps-watch.sh` is the canary, on
+fixtures.
+
+A confirmed CVE that can't be fixed by moving the pin (no fixed release
+yet, or in code macTAK doesn't build) gets a line in `cve-waivers.txt`:
+CVE id, pin, review date, reason. The waiver lapses on its date, and the
+CVE fails the PR check again until it is renewed or fixed.
 
 ## Bumping a version
 
