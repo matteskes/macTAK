@@ -13,7 +13,10 @@ would load:
         fetch-curl.sh's static curl on OpenSSL 3, as commo does);
   - Homebrew's curl or libpq, which link OpenSSL 4;
   - Homebrew's GDAL, PROJ or libspatialite: dev/deps builds those;
-  - a second copy of libgdal or libproj (two instances in one process).
+  - a second copy of libgdal or libproj (two instances in one process);
+  - the same library (its name up to the first dot) from two files when one is
+    Homebrew's: our dev/deps/dist build and Homebrew's copy in one process
+    (issue #386).
 
 Usage: check-closure.py ROOT_DYLIB...   (exit 0 PASS, 1 FAIL, 2 usage)
 """
@@ -32,6 +35,13 @@ FORBIDDEN = [
      "Homebrew's GDAL/PROJ/libspatialite (dev/deps builds these)"),
 ]
 SINGLE = {"libgdal": re.compile(r"/libgdal\.\d"), "libproj": re.compile(r"/libproj\.\d")}
+# Homebrew's prefix; MACTAK_CLOSURE_HOMEBREW overrides it for dev/deps/test-check-closure.sh
+HOMEBREW = os.environ.get("MACTAK_CLOSURE_HOMEBREW", "/opt/homebrew").rstrip("/") + "/"
+
+
+def stem(path):
+    """The basename up to its first "." (libminizip.1.dylib -> libminizip)."""
+    return os.path.basename(path).split(".", 1)[0]
 
 
 def load_commands(path):
@@ -100,14 +110,24 @@ def main(roots):
         copies = sorted(p for p in seen if pattern.search(p))
         if len(copies) > 1:
             failures.append("%d copies of %s in one process: %s" % (len(copies), lib, ", ".join(copies)))
-    homebrew = sorted({m.group(1) for p in seen for m in [re.match(r"/opt/homebrew/Cellar/([^/]+)/", p)] if m})
+    by_stem = {}
+    for p in seen:
+        if not p.startswith("/usr/lib/") and not p.startswith("/System/"):
+            by_stem.setdefault(stem(p), set()).add(p)
+    for name, paths in by_stem.items():
+        if len(paths) > 1 and any(p.startswith(HOMEBREW) for p in paths):
+            failures.append("%s loaded from %d files, one of them Homebrew's: %s"
+                            % (name, len(paths), ", ".join(sorted(paths))))
+    homebrew = sorted({m.group(1) for p in seen
+                       for m in [re.match(re.escape(HOMEBREW) + r"Cellar/([^/]+)/", p)] if m})
     if failures:
         print("[closure] FAIL:")
         for f in sorted(set(failures)):
             print("    " + f)
         return 1
     print("[closure] PASS: %d libraries; one TLS stack (no OpenSSL 4, GnuTLS or Apple's libcurl), "
-          "no Homebrew curl/libpq or Homebrew GDAL/PROJ; one libgdal, one libproj" % len(seen))
+          "no Homebrew curl/libpq or Homebrew GDAL/PROJ; one libgdal, one libproj; no library from both Homebrew and our builds"
+          % len(seen))
     print("[closure]   Homebrew packages still loaded (%d): %s" % (len(homebrew), " ".join(homebrew)))
     return 0
 

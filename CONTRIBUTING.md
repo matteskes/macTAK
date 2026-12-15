@@ -40,11 +40,15 @@ make hooks                       # install the pre-commit gate (core.hooksPath .
   (`dev/deps/brew-pins.py`) and stops when one differs; see "Moving a
   Homebrew pin" below.
 
-- **GDAL, PROJ and libspatialite are not Homebrew's.** `dev/g1/build-native.sh`
-  builds them first from the pins in `dev/deps/deps.lock` (`make deps`, about
-  a minute), without curl or OpenSSL 4 and with only the GDAL drivers macTAK
-  allows. Homebrew's `gdal` stays installed for the test controls and fixture
-  scripts (`ogrinfo`, `gdal_translate`). See `dev/deps/README.md`.
+- **GDAL, PROJ, libspatialite, minizip, uriparser, freexl, libKML and
+  assimp are not Homebrew's.** `dev/g1/build-native.sh` builds them first
+  from the upstream tarballs pinned in `dev/deps/deps.lock` (`make deps`),
+  without curl or OpenSSL 4 and with only the GDAL drivers macTAK allows.
+  Issue #386 moves the rest of the shipped libraries the same way; until
+  then `dev/deps/homebrew-allowlist.txt` names the Homebrew packages a
+  bundle may still ship. Homebrew's `gdal` stays installed for the test
+  controls and fixture scripts (`ogrinfo`, `gdal_translate`). See
+  `dev/deps/README.md`.
 - **JDK 21 (arm64)** for all JVM work: every JVM macTAK starts (canaries,
   `atak-headless`, the render harness, `jni-tests`, the shell's in-process
   `JNI_CreateJavaVM`), the `javac` for macTAK's own Java (`--release 21`)
@@ -71,7 +75,9 @@ make hooks                       # install the pre-commit gate (core.hooksPath .
 First build is the long one (~470 translation units): `make build` (kernel
 jars from `src/`, engine, comms), then `make angle` (stages the SHA256-pinned
 ANGLE pair, writes `PROVENANCE.txt`, runs the pbuffer smoke) and
-`make build-angle` (rebuilds with `MACTAK_GLES=angle`).
+`make build-angle` (rebuilds with `MACTAK_GLES=angle`). That Electron pair
+runs the render tests, but `app/bundle.sh` ships only ANGLE built from
+source: run `make angle-from-source` once before the first bundle.
 
 ## The gate ladder
 
@@ -225,9 +231,11 @@ every job alike, until its pin moves. When Homebrew ships a new version:
 3. `python3 dev/deps/brew-pins.py --write`, and commit `Brewfile.lock.json`
    with the result in the PR.
 
-A new package goes into the `Brewfile` and every workflow's `brew install`
-line that needs it, then `--write`. GDAL, PROJ and libspatialite are pinned
-in `dev/deps/deps.lock` instead (`dev/deps/README.md`).
+A new build or test tool goes into the `Brewfile` and every workflow's
+`brew install` line that needs it, then `--write`. A library the app ships
+does not: it gets a recipe in `dev/deps/recipes/` and a line in
+`dev/deps/deps.lock` (`dev/deps/README.md`), and a bundle that ships a
+Homebrew package off `dev/deps/homebrew-allowlist.txt` fails (#386).
 
 curl and ngtcp2 are built from source, static inside commo, and pinned by
 `VERSION` and `SHA256` in `dev/g1/fetch-curl.sh` and

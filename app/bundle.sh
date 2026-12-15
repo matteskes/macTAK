@@ -107,6 +107,9 @@ mv "$FRAMEWORKS/RUNTIME-MANIFEST.txt" "$ENGINE/"
 # ship only the Homebrew versions Brewfile.lock.json pins (#151)
 python3 -I "$REPO/dev/deps/brew-pins.py" --manifest "$ENGINE/RUNTIME-MANIFEST.txt" \
   || { echo "bundle.sh: the bundle would ship unpinned Homebrew libraries" >&2; exit 1; }
+# nothing from Homebrew but the allowlisted packages, and ANGLE built from source (#386)
+python3 -I "$REPO/dev/deps/check-provenance.py" "$ENGINE/RUNTIME-MANIFEST.txt" \
+  || { echo "bundle.sh: the bundle would ship a library from outside macTAK's own builds" >&2; exit 1; }
 cp -R "$DEPS/share/gdal" "$ENGINE/gdal"
 cp -R "$DEPS/share/proj" "$ENGINE/proj"
 # the EGM96 geoid for altitudes in MSL (G3.6): the engine's own grid

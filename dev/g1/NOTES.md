@@ -3382,3 +3382,90 @@ make test-app: Executed 542 tests, with 1 test skipped and 0 failures
 `make test-roundtrip` needs a live TAK server; CI's hermetic CoT
 round-trip job runs it. Issue #386 PR e replaces Homebrew's protobuf with
 a source build.
+
+## G1.39 — five libraries off Homebrew, and the guards that keep them off (2026-12-14, branch `deps/source-builds-a`, issue #386 PR a)
+
+Issue #386 moves every library the app ships off Homebrew's bottles and
+onto builds from pinned upstream source. This is its first PR: the guards
+that make a stray Homebrew library or an Electron ANGLE fail the bundle,
+and the first five libraries moved, with the Boost headers libKML compiles
+against.
+
+**The build.** `dev/deps/build-deps.sh` is now a driver: `lib.sh` holds the
+shared helpers (`pin`, `fetch`, `cmake_build`, `rpath_ids`) and each library
+has a recipe in `dev/deps/recipes/`. `deps.lock` has a fifth column,
+`verify`: `upstream` when the sha256 is the one upstream publishes (zlib's
+release page for minizip, boost.io for Boost), `self` when we computed it
+from the tarball because upstream publishes none, or only a signature this
+PR doesn't check yet. A clean run:
+
+```text
+[deps] minizip 1.4: zlib's contrib/minizip, on macOS's libz
+[deps] uriparser 1.0.3: the library only
+[deps] freexl 2.0.0: on our minizip
+[deps] Boost 1.92.0: headers for libKML (nothing installed)
+[deps] libKML 1.3.0: on our minizip and uriparser
+[deps] assimp 6.0.6: OBJ, COLLADA and PLY importers only
+[deps] PROJ 9.9.0: no curl, no network grids
+[deps] GDAL 3.13.3: the allowlisted drivers only, no curl
+[deps] libspatialite 5.1.0: against this PROJ
+[deps] checking install names and links
+[deps] OK: minizip uriparser freexl boost-headers libkml assimp proj gdal libspatialite in .../dev/deps/dist
+```
+
+Versions are the Brewfile pins they replace; options are only what macTAK
+uses (owner, #386). Three things the first runs taught:
+
+- minizip's own CMakeLists wants zlib's CMake package, which macOS's libz
+  lacks. `dev/deps/minizip/CMakeLists.txt` sets what zlib's top-level
+  CMakeLists would (`ZLIB_BUILD_MINIZIP`, SOVERSION 1, version 1.4) and
+  adds `contrib/minizip`, so we get `libminizip.1.dylib` like Homebrew's
+  without autotools.
+- assimp found our minizip through pkg-config and then failed on
+  `#include <unzip.h>` (our headers live in `include/minizip/`). Homebrew's
+  assimp links no minizip at all: it compiles its own `contrib/unzip`.
+  `-DASSIMP_BUILD_MINIZIP=ON` does the same.
+- libKML's public headers include Boost's (`kml/base/xml_element.h`:
+  `boost/intrusive_ptr.hpp`), so GDAL's LIBKML driver needs them as well.
+  It used to find Homebrew's in `/opt/homebrew/include`; it now gets
+  `-isystem` the unpacked 1.92.0 headers. The engine includes neither.
+
+assimp keeps only the importers ATAK 5.5's model providers open (OBJ,
+COLLADA, PLY) and no exporters: 1.6 MB against Homebrew's 9.3 MB
+all-formats build.
+
+**The guards.**
+
+- `check-provenance.py` (from `app/bundle.sh` and `check-runtime.sh`)
+  fails on a library from Homebrew whose package isn't in
+  `dev/deps/homebrew-allowlist.txt`, on one from anywhere that isn't one
+  of macTAK's own build trees, and on ANGLE whose `PROVENANCE.txt` has no
+  `angle_rev:` line, i.e. the Electron pair `make angle` stages. The
+  allowlist shrinks with each #386 PR and goes in PR f.
+- `check-closure.py` fails when one library loads from both Homebrew and
+  our builds (two copies of libminizip in one process).
+- `check-bundle.py` warns, without failing, on any Mach-O file (jars'
+  natives included) built for a macOS above 27.0 (owner, #386).
+
+Each has a fixture test that CI runs as its own step
+(`test-check-{bundle,closure,provenance}.sh`).
+
+| Check | A (main, `b7a3135`) | B (this branch) |
+|---|---|---|
+| `check-bundle.py` on the app bundle | WARN: libminizip.1, liburiparser.1, libassimp.6 at minos 27.2 | no warning |
+| `check-provenance.py` on the bundle's manifest | FAIL: Electron ANGLE; assimp, freexl, libkml ×3, minizip, uriparser off the allowlist | FAIL on the dev Mac's Electron ANGLE only; PASS with a source-built ANGLE record |
+| `make check-deps` (engine, commo, GDAL Java roots) | PASS, 22 Homebrew packages loaded | PASS, 17, exactly the allowlist: abseil geos gettext glib jpeg-turbo librttopo libtiff libxml2 mdbtools openjpeg openssl@3 pcre2 protobuf sqlite webp xz zstd |
+| `test-check-*.sh` | (new) | PASS ×3 |
+
+**Suites on the rebuilt engine** (`MACTAK_GLES=angle`, comms and GDAL's
+Java bindings built): the four engine canaries (`[g1] ... canaries green
+(4/4)`), `layer.sh` (KML among them), `gdal-network.sh`, `make
+test-render`, `make test-gdal-projection` and the G4.2a family draw:
+
+```text
+[ogr-families] PASS: GeoJSON, GML and its zip, SHP and its zip, GPX and KMZ draw from the store; the check fails with nothing to see
+[closure] PASS: 151 libraries; ... one libgdal, one libproj; no library from both Homebrew and our builds
+```
+
+**For a dev Mac:** `app/bundle.sh` now needs `make angle-from-source` once
+(CONTRIBUTING, Setup); the render tests still run on `make angle`'s pair.
