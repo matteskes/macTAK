@@ -6,7 +6,6 @@ unlicensed.
 No argument — what the repo declares must be inventoried (supply-chain.yml
 runs this on every PR):
 
-  - every "loaded at run time" formula in the Brewfile,
   - every pinned tarball in dev/deps/deps.lock,
   - commo's statically linked trio (curl, ngtcp2, libmicrohttpd —
     dev/g1/build-commo.sh), ANGLE (dev/g2/fetch-angle.sh) and GDAL's Java
@@ -16,12 +15,12 @@ runs this on every PR):
     texts, ids unique.
 
 --bundle DIR — what a built application bundle actually contains must
-match the inventory: every RUNTIME-MANIFEST.txt source (a Homebrew
-formula, or a dev/ artifact by filename prefix) maps to a row, the jars
-in Resources/engine/java equal licenses/engine-jars.txt exactly, and
-Contents/Resources/licenses carries the notices, every text and the
-source offer (app/bundle.sh stages them). RUNTIME-MANIFEST versions are
-already pinned against Brewfile.lock.json by dev/deps/brew-pins.py.
+match the inventory: every RUNTIME-MANIFEST.txt library maps to a row by
+filename prefix, the jars in Resources/engine/java equal
+licenses/engine-jars.txt exactly, and Contents/Resources/licenses carries
+the notices, every text and the source offer (app/bundle.sh stages them).
+The app ships no Homebrew library (dev/deps/check-provenance.py, issue
+#386).
 
 Usage: check-licenses.py [--bundle DIR]   (exit 0 PASS, 1 FAIL, 2 usage)
 """
@@ -38,18 +37,6 @@ COLS = ("id", "component", "version", "spdx", "origin_url",
 # inventory cannot forget them (docs/license-audit.md)
 STRUCTURAL_IDS = ("g1:curl", "g1:ngtcp2", "g1:microhttpd", "dist:angle",
                   "deps:gdal-java")
-
-
-def brewfile_runtime_formulas():
-    formulas, inside = [], False
-    for line in open(os.path.join(ROOT, "Brewfile")):
-        if line.startswith("# --- loaded at run time"):
-            inside = True
-        elif line.startswith("# --- build and test only"):
-            inside = False
-        elif inside and line.startswith("brew "):
-            formulas.append(line.split('"')[1])
-    return formulas
 
 
 def deps_lock_names():
@@ -86,9 +73,6 @@ def check_repo(rows, failures):
     if listed - jars:
         failures.append("jars listed but not inventoried: %s"
                         % " ".join(sorted(listed - jars)))
-    for formula in brewfile_runtime_formulas():
-        if "homebrew:" + formula not in ids:
-            failures.append("Brewfile runtime formula not inventoried: %s" % formula)
     for name in deps_lock_names():
         if "deps:" + name not in ids:
             failures.append("deps.lock tarball not inventoried: %s" % name)
@@ -104,22 +88,16 @@ def check_bundle(bundle, rows, jars, listed, failures):
     prefixes = sorted(((p, r["id"]) for r in rows
                        for p in r["artifacts"].split(";") if p),
                       key=lambda kv: -len(kv[0]))
-    ids = {r["id"] for r in rows}
     files = 0
     for line in open(manifest):
         if line.startswith("#"):
             continue
         files += 1
         parts = line.split()
-        name, source = parts[0], " ".join(parts[2:])
-        if source.startswith("homebrew "):
-            rid = "homebrew:" + source.split()[1]
-            if rid not in ids:
-                failures.append("bundle ships uninventoried Homebrew library: %s" % rid)
-        else:
-            hit = [i for p, i in prefixes if name.startswith(p)]
-            if not hit:
-                failures.append("bundle dylib maps to no inventory row: %s" % name)
+        name = parts[0]
+        hit = [i for p, i in prefixes if name.startswith(p)]
+        if not hit:
+            failures.append("bundle dylib maps to no inventory row: %s" % name)
     java_dir = os.path.join(bundle, "Contents", "Resources", "engine", "java")
     bundled = {n for n in os.listdir(java_dir) if n.endswith(".jar")}
     if bundled - listed:

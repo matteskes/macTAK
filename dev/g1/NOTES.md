@@ -3879,3 +3879,68 @@ loads the bundle's legacy provider), `make test-app` (542 tests, 1
 skipped), the licence check with and without `--bundle` (60 components),
 `deps-watch.py --check-lock` (27 pins), `verify-signatures.sh` (8 pins)
 and `test-check-*.sh` / `test-deps-watch.sh` all pass.
+
+## G1.45 — the allowlist goes, and the Maven jars are pinned (2026-12-16, branch `deps/source-builds-f`, issue #386 PR f)
+
+Part f closes #386's move off Homebrew. Since part e the app ships no
+Homebrew library; this part makes that the rule and pins what's left that
+came from a package manager, the Maven jars.
+
+**The allowlist is deleted.** `check-provenance.py` now fails any staged
+library whose source is Homebrew, with no exceptions and no
+`MACTAK_HOMEBREW_ALLOWLIST` override; `test-check-provenance.sh` checks
+that one does fail. `check-licenses.py` no longer maps Homebrew formulas
+from the Brewfile, so every bundle library maps to the inventory by
+filename prefix, and `stage-licenses.py`'s source offer names
+`dev/deps/deps.lock`, `dev/g2/build-angle.sh` and the jar pin file
+instead of the Brewfile. The Brewfile keeps build and test tools only.
+
+**Maven jars: Gradle dependency verification, sha256 only** (the owner's
+choice, 2026-12-16). `dev/g1/kernel/gradle/verification-metadata.xml`
+was written with `--write-verification-metadata sha256` over the kernel
+build plus `:port:test` and `:shared:test`, so the test classpaths are
+covered too (178 components, jars and poms). `build-kernel-jars.sh`
+copies it into the work copy's `gradle/` before the first Gradle run;
+`test-kernel.sh` and dev/g3/test's oracles run Gradle on that copy, so
+they're checked as well. android-port 3.1.0-g55 is built from source
+there and its jar's hash varies by machine, so it's trusted by name
+(`<trusted-artifacts>`). The wrapper gets `distributionSha256Sum` for
+gradle-8.13-all.zip, from services.gradle.org's published sha256; a
+takkernel that moves off 8.13 stops the build until the pin moves. A
+changed hash fails the build ("Dependency verification failed for
+configuration ':port:compileClasspath'", checked by editing antlr's).
+
+The pin file sits in a `gradle/` folder because osv-scanner only
+recognises `verification-metadata.xml` there.
+
+**OSV advisories on the jars** (the owner's choice: keep 5.5's pins,
+waive with expiry). Pinning puts the jars in front of `supply-chain.yml`'s
+OSV scan, which found 53 advisories over 21 packages. Seven shipped jars
+have 16 of them: bcprov and bcpkix 1.78.1, commons-text 1.9, commons-lang3
+3.11, guava 30.0-jre, org.json 20220924 and okio-jvm 3.2.0, all ATAK
+5.5's versions. `dev/g1/kernel/gradle/osv-scanner.toml` waives each until
+2027-06-16, with the jar in the reason; #399 tracks checking reach or
+upgrading. The other 31 are on jars that are build- or test-only (jackson,
+h2, jsoup, junit, gson, commons-io, commons-compress, ...), waived as not
+shipped. A local run of the pinned osv-scanner 2.7.1 over the repo finds
+nothing unwaived. OSV still doesn't read `deps.lock`: deps-watch checks
+those pins against NVD (#389), and OSV has little C-library data keyed by
+version.
+
+**JOGL's natives jars are gone** (12, every platform's, gluegen's
+included): `runtime-classpath.gradle` excludes `*-natives-*.jar`.
+macTAK renders through its GLES shim on ANGLE and never loads JOGL's
+natives; the class jars stay, because engine and port classes name JOGL
+types. `licenses/engine-jars.txt` drops the 12 and the kernel dist goes
+from 57 jars to 45.
+
+**Checks.** On this Mac (Xcode 27.3's SDK; the Command Line Tools were
+still 27.2, so plain `xcrun --show-sdk-version` failed until `SDKROOT`
+named Xcode's SDK): `make deps`, the ANGLE engine build, commo,
+`make gdal-java`, `test-app-bundle` (116 Frameworks libraries, 47 jars
+with no natives; GDAL, OGR, commo's legacy provider and the 2525 symbols
+all run from the bundle), `check-runtime`, `test-render`, `make test-app`
+(542 tests, 1 skipped), `test-kernel.sh`, the coord, symbol and CoT
+golden tests, the licence check with and without `--bundle` (60
+components, 47 jars), `test-check-provenance.sh`, the pinned osv-scanner
+(0 unwaived) and `make lint` all pass.

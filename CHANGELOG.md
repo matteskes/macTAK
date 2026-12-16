@@ -365,6 +365,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     the macOS 27 SDK, which calls `pipe2`, missing on macOS 26.
   - **gettext's download** comes from GNU's main server: the mirror
     redirector sent it to a mirror with a broken certificate.
+- Part f of #386, the close-out: the Homebrew allowlist is gone, and the
+  Maven jars are pinned.
+  - **No Homebrew library ships, by rule:** `check-provenance.py` fails a
+    bundle that ships any Homebrew library; `homebrew-allowlist.txt` and
+    its `MACTAK_HOMEBREW_ALLOWLIST` override are deleted. The licence
+    check and the bundle's source offer read `dev/deps/deps.lock` instead
+    of the Brewfile.
+  - **Every Maven jar and pom is pinned by sha256:** Gradle's dependency
+    verification (`dev/g1/kernel/gradle/verification-metadata.xml`, 178
+    components) covers the kernel build and every later Gradle run (the
+    kernel tests and the Java oracles), and the Gradle 8.13 download is
+    checked against Gradle's published sha256. android-port, built from
+    source, is trusted by name, and resolves only from the build's private
+    Maven repo, which serves nothing else.
+  - **JOGL's and gluegen's natives jars no longer ship** (12 jars, every
+    platform's): macTAK renders through its GLES shim on ANGLE, so
+    nothing loads them. The class jars stay.
+  - **The OSV scan now reads the jar pins.** Seven shipped jars, at ATAK
+    5.5's versions, have advisories: Bouncy Castle 1.78.1, commons-text
+    1.9, commons-lang3 3.11, guava 30.0, org.json 20220924 and okio
+    3.2.0. They stay for parity, waived in
+    `dev/g1/kernel/gradle/osv-scanner.toml` until 2027-06-16; #399
+    tracks them. Build- and test-only jars are waived per package and
+    version as not shipped; `dev/deps/check-osv-waivers.py` (CI and
+    `make lint`) fails if any of them is in `licenses/engine-jars.txt`.
 - `AppDelegate.init`, the app's wiring, is split into named steps (audit
   S1, #381): the stores and the file-import setup become static factories
   in `AppDelegateSetup.swift`, the Data Packages list a factory too, and

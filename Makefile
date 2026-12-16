@@ -302,6 +302,7 @@ lint:
 	@bash dev/check-trap-exec.sh
 	@bash dev/check-pipefail-grep.sh
 	@bash dev/check-pinned-actions.sh
+	@python3 -I dev/deps/check-osv-waivers.py
 	@if command -v shellcheck >/dev/null 2>&1; then \
 		git ls-files -z 'dev/**/*.sh' 'app/*.sh' 'dev/g1/headless/atak-headless' | xargs -0 -n1 shellcheck -x; \
 	else \

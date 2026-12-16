@@ -1,0 +1,189 @@
+# OSV waivers for the Maven jars pinned in verification-metadata.xml
+# (issue #386 PR f). osv-scanner reads this file for the pin file next to
+# it; supply-chain.yml's OSV gate fails on any advisory not waived here, and
+# on a waived one from its ignoreUntil (or effectiveUntil) date on, until
+# the waiver is renewed (a new date, with a new reason, reviewed in its PR)
+# or the jar moves to a fixed release. dev/deps/check-osv-waivers.py keeps
+# the build/test overrides off shipped jars.
+#
+# Shipped jars stay at ATAK 5.5's pins for parity; moving them is
+# issue #399. Build- and test-only jars (Gradle plugins, the kernel tests)
+# never reach the app.
+
+# --- shipped in the app (Resources/engine/java)
+
+[[IgnoredVulns]]
+id = "GHSA-3vqj-43w4-2q58"
+ignoreUntil = 2027-06-16
+reason = "json 20220924: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-4cx2-fc23-5wg6"
+ignoreUntil = 2027-06-16
+reason = "bcpkix-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-4jq9-2xhw-jpx7"
+ignoreUntil = 2027-06-16
+reason = "json 20220924: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-574f-3g2m-x479"
+ignoreUntil = 2027-06-16
+reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-599f-7c49-w659"
+ignoreUntil = 2027-06-16
+reason = "commons-text 1.9: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-5mg8-w23w-74h3"
+ignoreUntil = 2027-06-16
+reason = "guava 30.0-jre: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-7g45-4rm6-3mm3"
+ignoreUntil = 2027-06-16
+reason = "guava 30.0-jre: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-9pwp-9qqc-pr26"
+ignoreUntil = 2027-06-16
+reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-c3fc-8qff-9hwx"
+ignoreUntil = 2027-06-16
+reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-ghc9-756g-vrcv"
+ignoreUntil = 2027-06-16
+reason = "json 20220924: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-j288-q9x7-2f5v"
+ignoreUntil = 2027-06-16
+reason = "commons-lang3 3.11: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-p93r-85wp-75v3"
+ignoreUntil = 2027-06-16
+reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-qp49-qgx5-5m26"
+ignoreUntil = 2027-06-16
+reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-w33c-445m-f8w7"
+ignoreUntil = 2027-06-16
+reason = "okio-jvm 3.2.0: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-wg6q-6289-32hp"
+ignoreUntil = 2027-06-16
+reason = "bcpkix-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-xxph-c9ww-hj94"
+ignoreUntil = 2027-06-16
+reason = "guava 30.0-jre: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+# --- build and test only
+#
+# Waived per package and version, not per advisory id: an id-only
+# waiver would also hide that advisory in a shipped jar. Each override
+# hides every advisory for that one jar, so dev/deps/check-osv-waivers.py
+# fails if any of these jars is in licenses/engine-jars.txt (the app's
+# jars). 31 advisories were waived here by id before (issue #386 PR f).
+
+[[PackageOverrides]]
+ecosystem = "Maven"
+name = "org.assertj:assertj-core"
+version = "3.6.1"
+vulnerability.ignore = true
+effectiveUntil = 2027-06-16
+reason = "build/test classpath only, not shipped"
+
+[[PackageOverrides]]
+ecosystem = "Maven"
+name = "commons-beanutils:commons-beanutils"
+version = "1.9.4"
+vulnerability.ignore = true
+effectiveUntil = 2027-06-16
+reason = "build/test classpath only, not shipped"
+
+[[PackageOverrides]]
+ecosystem = "Maven"
+name = "org.apache.commons:commons-compress"
+version = "1.21"
+vulnerability.ignore = true
+effectiveUntil = 2027-06-16
+reason = "build/test classpath only, not shipped"
+
+[[PackageOverrides]]
+ecosystem = "Maven"
+name = "commons-io:commons-io"
+version = "2.11.0"
+vulnerability.ignore = true
+effectiveUntil = 2027-06-16
+reason = "build/test classpath only, not shipped"
+
+[[PackageOverrides]]
+ecosystem = "Maven"
+name = "com.google.code.gson:gson"
+version = "2.3.1"
+vulnerability.ignore = true
+effectiveUntil = 2027-06-16
+reason = "build/test classpath only, not shipped"
+
+[[PackageOverrides]]
+ecosystem = "Maven"
+name = "com.google.code.gson:gson"
+version = "2.8.5"
+vulnerability.ignore = true
+effectiveUntil = 2027-06-16
+reason = "build/test classpath only, not shipped"
+
+[[PackageOverrides]]
+ecosystem = "Maven"
+name = "com.h2database:h2"
+version = "1.4.199"
+vulnerability.ignore = true
+effectiveUntil = 2027-06-16
+reason = "build/test classpath only, not shipped"
+
+[[PackageOverrides]]
+ecosystem = "Maven"
+name = "com.fasterxml.jackson.core:jackson-core"
+version = "2.13.1"
+vulnerability.ignore = true
+effectiveUntil = 2027-06-16
+reason = "build/test classpath only, not shipped"
+
+[[PackageOverrides]]
+ecosystem = "Maven"
+name = "com.fasterxml.jackson.core:jackson-databind"
+version = "2.13.1"
+vulnerability.ignore = true
+effectiveUntil = 2027-06-16
+reason = "build/test classpath only, not shipped"
+
+[[PackageOverrides]]
+ecosystem = "Maven"
+name = "org.jsoup:jsoup"
+version = "1.14.3"
+vulnerability.ignore = true
+effectiveUntil = 2027-06-16
+reason = "build/test classpath only, not shipped"
+
+[[PackageOverrides]]
+ecosystem = "Maven"
+name = "junit:junit"
+version = "4.12"
+vulnerability.ignore = true
+effectiveUntil = 2027-06-16
+reason = "build/test classpath only, not shipped"

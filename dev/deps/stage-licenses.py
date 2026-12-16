@@ -43,18 +43,20 @@ release tag it names. The source tree contains, or pins, everything:
   - `src/` — the upstream ATAK-CIV pin the engine, commoncommo and the
     takkernel jars build from; macTAK's changes are exported as patches
     under `dev/g1/patches/` (applied by the build scripts, never in place)
-  - `Brewfile` + `Brewfile.lock.json` — the exact Homebrew versions of
-    every library shipped from Homebrew
-  - `dev/deps/deps.lock` — the sha256-pinned tarballs of GDAL, PROJ and
-    SpatiaLite (`dev/deps/build-deps.sh` builds them)
+  - `dev/deps/deps.lock` — the pinned upstream source of every other
+    library the app ships (GDAL, PROJ, SpatiaLite, OpenSSL, protobuf and
+    the rest; `dev/deps/build-deps.sh` builds them); none comes from
+    Homebrew
   - `dev/g1/fetch-curl.sh`, `dev/g1/fetch-ngtcp2.sh`,
     `dev/g1/fetch-microhttpd.sh` — the sha256-pinned sources statically
     linked into libcommoncommo.dylib
-  - `dev/g2/fetch-angle.sh` — the ANGLE staging (its PROVENANCE.txt
-    records the exact binaries and their sha256)
+  - `dev/g2/build-angle.sh` — ANGLE, built from its pinned source (its
+    PROVENANCE.txt records the revision and the binaries' sha256)
   - the engine jars' Maven coordinates — resolved by Gradle from
-    `src/takkernel` (engine/build.gradle + gradle/versions.gradle); the
-    shipped set is pinned by name in `licenses/engine-jars.txt`
+    `src/takkernel` (engine/build.gradle + gradle/versions.gradle), each
+    jar's sha256 pinned in
+    `dev/g1/kernel/gradle/verification-metadata.xml`; the shipped set is
+    pinned by name in `licenses/engine-jars.txt`
 
 `make app` builds this bundle from that state (README.md, CONTRIBUTING.md).
 Questions or source requests: open an issue at the repository above.

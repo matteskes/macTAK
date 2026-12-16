@@ -82,8 +82,16 @@ diff --git a/takkernel/gradle/takrepo.gradle b/takkernel/gradle/takrepo.gradle
 index 9b90840..b5dda4a 100644
 --- a/takkernel/gradle/takrepo.gradle
 +++ b/takkernel/gradle/takrepo.gradle
-@@ -18,6 +18,8 @@ repositories {
-     mavenLocal()
+@@ -18,6 +18,15 @@ repositories {
+-    mavenLocal()
++    // macTAK: mavenLocal is the private repo (-Dmaven.repo.local) that
++    // build-kernel-jars.sh builds android-port into. verification-metadata.xml
++    // trusts android-port without a checksum, so it may come from there only,
++    // and that repo serves nothing else (issue #386 PR f review)
++    exclusiveContent {
++        forRepository { mavenLocal() }
++        filter { includeModule('gov.tak.support', 'android-port') }
++    }
      google()
      mavenCentral()
 +    // macTAK: JOGL 2.5.0 is not on Maven Central (it skips from 2.3.2 to 2.6.0)

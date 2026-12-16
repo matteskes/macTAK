@@ -5,8 +5,7 @@
 # does (stage-runtime.py: the engine, its JNI glue, ANGLE, GDAL's Java
 # bindings, commo when built, and everything they load) into
 # dev/g2/build/runtime/Frameworks, then check-provenance.py: only macTAK's
-# own builds and the allowlisted Homebrew packages, ANGLE from source
-# (issue #386), then check-bundle.py: every Mach-O file loads only what the
+# own builds, nothing from Homebrew, ANGLE from source (issue #386), then check-bundle.py: every Mach-O file loads only what the
 # directory carries and macOS provides.
 #
 # CI can't build the app itself (the Swift package targets macOS 27, the
