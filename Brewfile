@@ -1,22 +1,13 @@
-# The Homebrew packages macTAK builds with and ships, pinned in
+# The Homebrew packages macTAK builds and tests with, pinned in
 # Brewfile.lock.json (issue #151). dev/deps/brew-pins.py fails a build when
 # an installed version differs from its pin; `brew-pins.py --write` moves the
 # pins on purpose (CONTRIBUTING.md, "Moving a Homebrew pin").
 # supply-chain.yml checks this file equals the union of every workflow's
 # `brew install` lines and that the lock matches what CI installs.
 
-# --- loaded at run time: app/bundle.sh ships these in Contents/Frameworks
-# (dev/deps/stage-runtime.py); `brew-pins.py --closure` fails on any library
-# the engine loads from a package not listed here
-# (minizip, uriparser, freexl, libkml, assimp, mdbtools, glib and its gettext
-# and pcre2: dev/deps builds them from upstream source, issue #386)
-# the engine
-brew "libxml2"
-# commo
-brew "openssl@3"         # the process's one TLS library
-brew "protobuf"
-brew "abseil"            # protobuf's
-# macTAK's own GDAL/PROJ/libspatialite (dev/deps/build-deps.sh) link these
+# --- loaded at run time: none. dev/deps/build-deps.sh builds every library
+# app/bundle.sh ships from pinned upstream source (issue #386), and
+# dev/deps/check-provenance.py fails a bundle that ships anything else.
 
 # --- build and test only
 brew "cmake"
@@ -25,6 +16,6 @@ brew "meson"             # dev/deps: glib's build
 brew "pkgconf"           # dev/deps, fetch-curl.sh, fetch-ngtcp2.sh
 brew "swig"              # GDAL's Java bindings (dev/g2/fetch-gdal-java.sh)
 brew "googletest"        # the engine's GTest canary and dev/g1/jni-tests
-brew "nlohmann-json"     # header only: tinygltf's json.hpp
+brew "openssl@3"         # its CLI makes the TLS tests' throwaway PKI; nothing links it
 brew "gdal"              # the network tests' control ogrinfo and the fixture
                          # scripts' tools; not linked (dev/deps builds the engine's)

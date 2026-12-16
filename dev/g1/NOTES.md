@@ -3770,3 +3770,98 @@ libmdb), `check-runtime` (provenance PASS, 134 libraries),
 `app/bundle.sh` and `test-app-bundle`, `test-check-*.sh`, the licence
 check (59 components), `deps-watch.py --check-lock` (22 pins),
 `verify-signatures.sh` (7 pins) and `test-deps-watch.sh` all pass.
+
+## G1.44 — OpenSSL, libxml2, protobuf, abseil and nlohmann-json off Homebrew (2026-12-15, branch `deps/source-builds-e`, issue #386 PR e)
+
+Part e of #386 moves the last libraries the app ships off Homebrew:
+OpenSSL 3.5.10 (libssl, libcrypto and the legacy provider), libxml2
+2.15.4, abseil 20260817.0 and protobuf 37.0 (libprotobuf-lite, its two
+UTF-8 libraries and protoc, which generates commo's C++ at build time and
+never ships), plus nlohmann-json 3.12.0, the header tinygltf compiles into
+libtakengine. Versions are the Homebrew pins they replace. curl, ngtcp2,
+commo and the engine now build against `dev/deps/dist`; the Homebrew
+allowlist is empty and the Brewfile keeps build tools only, plus the
+`openssl@3` formula, whose CLI makes the TLS tests' throwaway PKI
+(nothing links it).
+
+```text
+[deps] openssl 3.5.10: the one TLS stack in the process
+[deps] libxml2 2.15.4: commo's CoT parser
+[deps] abseil 20260817.0: protobuf's runtime
+[deps] protobuf 37.0: libprotobuf-lite and protoc
+[deps] nlohmann-json 3.12.0: headers for tinygltf (nothing built)
+```
+
+**OpenSSL reads nothing from the build machine** (the owner's choice on #386,
+2026-12-15). OpenSSL compiles in three paths: OPENSSLDIR (where it
+looks for `openssl.cnf` and, unused here, CA files), MODULESDIR (providers)
+and ENGINESDIR. Left at their defaults they'd point into the build folder,
+`/Users/runner/...` on CI, which any user named runner could create on
+someone else's Mac. All three point under `/var/empty/mactak-openssl`,
+which only root can write and which never exists. MODULESDIR and
+ENGINESDIR are set on `make build_sw` only, so `install_sw` still puts
+the files in `dist/lib/ossl-modules` and `dist/lib/engines-3`; the recipe
+checks libcrypto's strings for the root-only path and against the build
+folder. The app already sets `OPENSSL_MODULES` to its Frameworks folder
+(CommsRuntime.swift), so the legacy provider loads as before. curl is
+built without a CA bundle or path and nothing calls
+`SSL_CTX_set_default_verify_paths`, so the new OPENSSLDIR changes no
+certificate lookup.
+
+**legacy.dylib is a loadable bundle** (MH_BUNDLE), which has no install
+name, so build-deps.sh's `@rpath` install-name check skips
+`lib/ossl-modules/` (the second build's failure); its link checks still
+run. app/bundle.sh copies it from `dist/lib/ossl-modules`.
+
+**abseil: only what's loaded ships** (the owner's choice). abseil and
+protobuf stay shared, as Homebrew builds them. commo's link line still
+names every abseil library (ld64 doesn't chase protobuf's abseil
+dependencies), but now with `-dead_strip_dylibs`, so only the libraries
+that resolve a symbol are recorded: libcommoncommo links 2 directly, the
+JNI library none. The bundle still ships 79 of the 94 dist builds
+(Homebrew's bundle had 96), because libprotobuf-lite itself links 79;
+with shared libraries that is the floor.
+
+**curl and ngtcp2** build against dist's OpenSSL, with an rpath to it for
+configure's link tests. Their cache stamps now say `deps-openssl`, so a
+copy built against Homebrew's openssl@3 of the same version rebuilds.
+commo's canaries check that both its libraries link `@rpath/libcrypto.3`
+and nothing under `/opt/homebrew`.
+
+**Outside the app, OPENSSL_MODULES has to be set.** With the module path
+root-only, nothing but `OPENSSL_MODULES` can lead OpenSSL to the legacy
+provider; Homebrew's openssl@3 had found it under `/opt/homebrew`. The
+first test run caught both places commo runs outside the bundle:
+`test-tls-floor` ("Could not load ossl legacy provider", then "Invalid
+format for client cert" on the legacy `.p12`), and `make test-app`, whose
+enrollment tests failed at signing ("Output certificate storage
+generation failed": commo writes the enrolled identity as a legacy
+PKCS#12). `atak-headless` and `make test-app` now point it at
+`dist/lib/ossl-modules` unless it is already set, as the app points it at
+its Frameworks.
+
+**Two link fixes in build-commo.sh.** The shim had relied on
+`-I/opt/homebrew/include` for protobuf's top-level `utf8_validity.h`;
+it now links that header and `utf8_range.h` in. And the JNI library
+needs an rpath to dist (its OpenSSL, libxml2 and protobuf-lite are
+`@rpath`), but `install_name_tool -add_rpath` stopped with "larger
+updated load commands do not fit": the rpath now goes on its link line,
+with `-headerpad_max_install_names` for the install-name edits that
+follow and the bundle's rpath rewrite.
+
+**gettext's download** moved from `ftpmirror.gnu.org`, whose redirect
+sent the first build to a mirror with a mismatched certificate (curl 60,
+which lib.sh's `fetch` then reported as a sha256 mismatch), to
+`ftp.gnu.org`. Same tarball, same sha256.
+
+**Checks.** `check-runtime`: 114 libraries, 0 Homebrew packages, provenance
+PASS. The bundle: 117 Frameworks libraries, 0 Homebrew packages, 79
+abseil. On the rebuilt dist, comms and engine (ANGLE): commo's four
+canaries, `make test`, `test-jni`, `test-tls`, `test-tls-floor`,
+`test-commo-https`, `test-mp-server`, `test-quic`, `test-roundtrip`
+(against `fake-cot-server.py`), `test-cot-golden`, `test-gdal-projection`,
+`test-gdal-network`, `test-render`, `app` and `test-app-bundle` (commo
+loads the bundle's legacy provider), `make test-app` (542 tests, 1
+skipped), the licence check with and without `--bundle` (60 components),
+`deps-watch.py --check-lock` (27 pins), `verify-signatures.sh` (8 pins)
+and `test-check-*.sh` / `test-deps-watch.sh` all pass.

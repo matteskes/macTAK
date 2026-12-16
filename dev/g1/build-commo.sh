@@ -7,13 +7,15 @@
 #   src/commoncommo → dev/g1/build-commo/commo (throwaway copy)
 #   + dev/g1/patches/commo/*.patch (-p1, relative to the copy root; separate
 #     from dev/g1/patches/*.patch, which are -p3 ENGINE patches — keep it so)
-#   + build-commo/shim: a takthirdparty-style layout made of Homebrew prefixes
-#     (include/libxml2, include/openssl, include/google, microhttpd.h, lib/*)
-#   + ngtcp2 (dev/g1/fetch-ngtcp2.sh: its ossl backend over openssl@3,
-#     static) — 5.5 compiles commo's QUIC unconditionally
+#   + build-commo/shim: a takthirdparty-style layout made of dev/deps/dist
+#     (OpenSSL 3, libxml2, protobuf + abseil, built from pinned source, #386:
+#     include/libxml2, include/openssl, include/google, include/absl,
+#     microhttpd.h, lib/*)
+#   + ngtcp2 (dev/g1/fetch-ngtcp2.sh: its ossl backend over OpenSSL 3
+#     (dev/deps), static) — 5.5 compiles commo's QUIC unconditionally
 #   → libcommoncommo.dylib   (core/impl Makefile; protobuf objects
-#                             precompiled -std=c++17 because brew
-#                             protoc ≥27 no longer emits C++11)
+#                             precompiled -std=c++17 because protoc ≥27
+#                             no longer emits C++11)
 #   → libcommoncommojni.dylib (jni/native Makefile TARGET=macos; classes and
 #                             javac -h headers are seeded first, so the
 #                             Makefile's ant hook never fires)
@@ -47,7 +49,7 @@ NGTCP2="$G1/build-ngtcp2/prefix"
 CURL="$G1/build-curl/prefix"
 MHD="$G1/build-microhttpd/prefix"
 JOBS="$(sysctl -n hw.ncpu)"
-HB=/opt/homebrew
+DEPS="${MACTAK_DEPS_DIST:-$ROOT/dev/deps/dist}"
 
 log() { printf '\n[g1-commo] %s\n' "$*"; }
 die() { printf '\n[g1-commo] FATAL: %s\n' "$*" >&2; exit 1; }
@@ -70,31 +72,33 @@ trap '_rc=$?; if (( _rc != 0 )); then
 # --- preflight -----------------------------------------------------------
 [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]] \
   || die "requires macOS arm64 (got $(uname -s) $(uname -m))"
-for t in make clang++ patch python3 brew rsync protoc git codesign; do
+for t in make clang++ patch python3 rsync git codesign; do
   command -v "$t" >/dev/null 2>&1 || die "missing tool: $t"
 done
-for f in openssl@3 libxml2 protobuf; do
-  brew list --versions "$f" >/dev/null 2>&1 \
-    || die "brew formula missing: $f
-       → brew install openssl@3 libxml2 protobuf"
-done
-# ... at the versions Brewfile.lock.json pins (#151)
-python3 -I "$DEV/deps/brew-pins.py" openssl@3 libxml2 protobuf abseil pkgconf \
+python3 -I "$DEV/deps/brew-pins.py" pkgconf \
   || die "Homebrew drifted from Brewfile.lock.json (above)"
 # shellcheck source=SCRIPTDIR/../jdk.sh
 source "$DEV/jdk.sh"
 JDK="$(mactak_jdk_home 21 || true)"
 [[ -n "$JDK" ]] || die "JDK 21 required (dev/jdk.sh)"
-PROTOC="$(command -v protoc)"
+
+# dev/deps' pinned-source dist (OpenSSL 3, libxml2, protobuf + protoc,
+# nlohmann-json) — skipped when dist is already current (#386)
+bash "$DEV/deps/build-deps.sh"
+for f in bin/protoc lib/libssl.dylib lib/libxml2.dylib lib/libprotobuf-lite.dylib; do
+  [[ -e "$DEPS/$f" ]] \
+    || die "missing $DEPS/$f — run dev/deps/build-deps.sh"
+done
+PROTOC="$DEPS/bin/protoc"
 [[ -d "$COMMOSRC/core/impl" ]] \
   || die "commoncommo tree missing at $COMMOSRC — populate src/ per CONTRIBUTING.md (Setup)"
 
 log "preflight ok (root=$ROOT, -j$JOBS)"
 
-log "ngtcp2 (QUIC) against openssl@3"
+log "ngtcp2 (QUIC) against OpenSSL 3 (dev/deps)"
 bash "$G1/fetch-ngtcp2.sh"
 
-log "curl against openssl@3 (static; issue #157)"
+log "curl against OpenSSL 3 (dev/deps, static; issue #157)"
 bash "$G1/fetch-curl.sh"
 
 log "libmicrohttpd without HTTPS (static; no GnuTLS)"
@@ -113,26 +117,30 @@ for p in "$G1"/patches/commo/*.patch; do
   log "  applied $(basename "$p")"
 done
 
-# --- thirdparty shim (takthirdparty layout over Homebrew prefixes) -------
-log "linking Homebrew prefixes into takthirdparty-style shim"
+# --- thirdparty shim (takthirdparty layout over dev/deps/dist) ------------
+log "linking dev/deps/dist into takthirdparty-style shim"
 mkdir -p "$WORK/shim/include" "$WORK/shim/PGSC_Utils/include" "$WORK/shim/lib"
-ln -sfn "$HB/opt/libxml2/include/libxml2"               "$WORK/shim/include/libxml2"
-ln -sfn "$HB/opt/openssl@3/include/openssl"             "$WORK/shim/include/openssl"
-ln -sfn "$HB/include/google"                            "$WORK/shim/include/google"
+ln -sfn "$DEPS/include/libxml2"                         "$WORK/shim/include/libxml2"
+ln -sfn "$DEPS/include/openssl"                         "$WORK/shim/include/openssl"
+ln -sfn "$DEPS/include/google"                          "$WORK/shim/include/google"
+ln -sfn "$DEPS/include/absl"                            "$WORK/shim/include/absl"
+# protobuf's parse_context.h includes "utf8_validity.h" from the top level
+ln -sf  "$DEPS/include/utf8_validity.h"                 "$WORK/shim/include/"
+ln -sf  "$DEPS/include/utf8_range.h"                    "$WORK/shim/include/"
 # libmicrohttpd, static and without HTTPS (fetch-microhttpd.sh): Homebrew's
 # links GnuTLS, a second TLS stack commo's plain-HTTP web server never uses
 ln -sf  "$MHD/include/microhttpd.h"                     "$WORK/shim/include/microhttpd.h"
-ln -sf  "$HB/opt/libxml2/lib/libxml2.dylib"             "$WORK/shim/lib/"
-ln -sf  "$HB/opt/openssl@3/lib/libssl.dylib"            "$WORK/shim/lib/"
-ln -sf  "$HB/opt/openssl@3/lib/libcrypto.dylib"         "$WORK/shim/lib/"
+ln -sf  "$DEPS/lib/libxml2.dylib"                       "$WORK/shim/lib/"
+ln -sf  "$DEPS/lib/libssl.dylib"                        "$WORK/shim/lib/"
+ln -sf  "$DEPS/lib/libcrypto.dylib"                     "$WORK/shim/lib/"
 ln -sf  "$MHD/lib/libmicrohttpd.a"                     "$WORK/shim/lib/"
-ln -sf  "$HB/lib/libprotobuf-lite.dylib"                "$WORK/shim/lib/"
-# ngtcp2's static archives: the shim's lib dir is searched before $HB/lib,
-# whose libngtcp2_crypto_ossl.dylib links openssl@4
+ln -sf  "$DEPS/lib/libprotobuf-lite.dylib"              "$WORK/shim/lib/"
+# ngtcp2's static archives land in the shim's lib dir, the one dir the link
+# line searches, so nothing outside dev/deps/dist ends up linked
 ln -sfn "$NGTCP2/include/ngtcp2" "$WORK/shim/include/ngtcp2"
 ln -sf  "$NGTCP2"/lib/libngtcp2*.a "$WORK/shim/lib/"
-# curl, static on openssl@3 (fetch-curl.sh): commo edits curl's SSL_CTX with
-# its own OpenSSL calls, so curl's TLS library must be commo's openssl@3.
+# curl, static on dev/deps' OpenSSL 3 (fetch-curl.sh): commo edits curl's
+# SSL_CTX with its own OpenSSL calls, so curl's TLS library must be commo's.
 # Neither Apple's libcurl (LibreSSL) nor Homebrew's (openssl@4) is (#157).
 ln -sfn "$CURL/include/curl" "$WORK/shim/include/curl"
 ln -sf  "$CURL/lib/libcurl.a" "$WORK/shim/lib/"
@@ -149,12 +157,12 @@ CURL_CONF="$WORK/shim/bin/curl-config"
 # New protoc emits code that no longer compiles as C++11; the 2016 core
 # stays C++11, so the pb objects are precompiled here and make picks them
 # up (newer than their .pb.cc/.pb.h, its implicit rule never fires).
-log "generating protobuf C++ (brew protoc)"
+log "generating protobuf C++ (dev/deps protoc)"
 make -C "$WORK/commo/core/impl" protogen \
   TAKTHIRDPARTYDIR="$WORK/shim" PROTOC="$PROTOC"
 for cc in "$WORK"/commo/core/impl/protobuf/*.pb.cc; do
   clang++ -c -std=c++17 -g -O2 -fPIC \
-    -I"$WORK/commo/core/impl/protobuf" -I"$WORK/shim/include" -I"$HB/include" \
+    -I"$WORK/commo/core/impl/protobuf" -I"$WORK/shim/include" \
     -o "${cc%.cc}.o" "$cc"
 done
 log "  protobuf objects precompiled (-std=c++17)"
@@ -164,11 +172,11 @@ log "building libcommoncommo (core/impl, -j$JOBS)"
 # Command-line CXXFLAGS replaces the Makefile's -Werror chain wholesale;
 # everything the Makefile would have added is restated here (shim paths
 # stand in for takthirdparty). curl/absl/utf8 are linked explicitly because
-# the 2016 link line never lists them and ld64 does not chase protobuf's
-# absl deps transitively (it records only libs that resolved a symbol, so
-# the full absl sweep is cheap).
+# the 2016 link line never lists them. -dead_strip_dylibs drops every -l
+# library that resolved no symbol, so the full absl sweep only ships the
+# abseil libraries commo actually calls (owner decision, #386).
 ABSL_LIBS=""
-for f in "$HB/opt/abseil/lib"/libabsl_*.dylib; do
+for f in "$DEPS/lib"/libabsl_*.dylib; do
   [[ -e "$f" ]] || continue
   base="${f##*/}"        # libabsl_x.dylib
   base="${base#lib}"     # absl_x.dylib
@@ -177,11 +185,11 @@ for f in "$HB/opt/abseil/lib"/libabsl_*.dylib; do
 done
 CORE_CXXFLAGS="-g -O2 -fPIC -std=c++17 -Wall -fstack-protector-all \
  -D__STDC_FORMAT_MACROS -DCURL_STATICLIB \
- -I../include -I$WORK/shim/include/libxml2 -I$WORK/shim/include -I$HB/include \
- -Wl,-rpath,$HB/opt/protobuf/lib -Wl,-rpath,$HB/opt/abseil/lib \
+ -I../include -I$WORK/shim/include/libxml2 -I$WORK/shim/include \
+ -Wl,-rpath,$DEPS/lib -Wl,-dead_strip_dylibs \
  -L$WORK/shim/lib \
- -L$HB/lib -lcurl -lz -framework CoreFoundation -framework CoreServices -framework SystemConfiguration \
- -L$HB/opt/abseil/lib -L$HB/opt/protobuf/lib $ABSL_LIBS -lutf8_validity -lutf8_range \
+ -lcurl -lz -framework CoreFoundation -framework CoreServices -framework SystemConfiguration \
+ -L$DEPS/lib $ABSL_LIBS -lutf8_validity -lutf8_range \
  -Wno-deprecated-declarations -Wno-deprecated \
  -Wno-unused-command-line-argument \
  -Wno-unused-variable -Wno-unused-parameter -Wno-unused-but-set-variable \
@@ -219,10 +227,15 @@ JNI_CXXFLAGS="-g -O2 -fPIC -std=c++17 -Wall -Wno-unused \
  -Wno-deprecated-declarations"
 # javaversion=usejavacheaders: the Makefile otherwise asks ant, and without
 # ant (or with a JDK that has no javah) its javah branch fails; this branch
-# takes the javac -h headers seeded above
+# takes the javac -h headers seeded above. dist's OpenSSL, libxml2 and
+# protobuf-lite carry @rpath install names, so the link adds an rpath to
+# dist (the app bundle replaces it, dev/deps/stage-runtime.py, #152), with
+# header room for the install-name edits below: install_name_tool can't
+# add a load command to an unpadded dylib.
 make -C "$WORK/commo/jni/native" -j"$JOBS" all TARGET=macos \
   JAVA_HOME="$JDK" TAKTHIRDPARTYDIR="$WORK/shim" CURL_CONF="$CURL_CONF" \
-  CXXFLAGS="$JNI_CXXFLAGS" LINK_FLAGS="-shared" javaversion=usejavacheaders
+  CXXFLAGS="$JNI_CXXFLAGS" javaversion=usejavacheaders \
+  LINK_FLAGS="-shared -Wl,-rpath,$DEPS/lib -Wl,-headerpad_max_install_names"
 
 # --- Java jar --------------------------------------------------------------
 log "packing jcommoncommo.jar"
@@ -261,20 +274,25 @@ nm -gU "$OUT/libcommoncommojni.dylib" | grep 'Java_com_atakmap_commoncommo' >/de
   || die "libcommoncommojni.dylib is missing the commoncommo JNI exports"
 nm -gU "$OUT/libcommoncommojni.dylib" | grep 'Java_mactak_headless_NativeSsl_loadLegacyProvider' >/dev/null \
   || die "libcommoncommojni.dylib is missing the macTAK OpenSSL legacy-provider shim (dev/g1/jni-extra)"
-# One OpenSSL runtime per process: the Makefile's link line puts CXXFLAGS'
-# -L dirs before -lssl -lcrypto, and $HB/lib/libcrypto.dylib follows whatever
-# openssl@N brew linked last. Both dylibs must resolve the shim's openssl@3,
-# or the legacy provider the shim loads lands in a libcrypto commo never calls.
+# One OpenSSL runtime per process: the shim's -L dir is searched first and
+# dist carries the only libcrypto, so both dylibs must show libcrypto as a
+# @rpath load (dist's install name), or the legacy provider the shim loads
+# lands in a libcrypto commo never calls.
 for lib in libcommoncommo libcommoncommojni; do
-  otool -L "$OUT/$lib.dylib" | grep 'openssl@3/lib/libcrypto' >/dev/null \
-    || die "$lib.dylib does not link openssl@3's libcrypto: $(otool -L "$OUT/$lib.dylib" | grep -i crypto | tr -s ' ')"
+  otool -L "$OUT/$lib.dylib" | grep '@rpath/libcrypto.3.dylib' >/dev/null \
+    || die "$lib.dylib does not link dev/deps' libcrypto: $(otool -L "$OUT/$lib.dylib" | grep -i crypto | tr -s ' ')"
 done
 
-log "canary 3/4: no second OpenSSL or TLS library; ngtcp2 and curl static on openssl@3"
+log "canary 3/4: no second OpenSSL or TLS library; ngtcp2 and curl static on OpenSSL 3 (dev/deps)"
 for lib in libcommoncommo libcommoncommojni; do
   linkage="$(otool -L "$OUT/$lib.dylib")"
   if grep -Eq 'openssl@4|libngtcp2' <<<"$linkage"; then
     die "$lib.dylib links a second OpenSSL or a shared ngtcp2: $(grep -E 'openssl|ngtcp2' <<<"$linkage" | tr -s ' ')"
+  fi
+  # nothing from Homebrew's prefix may end up linked: the TLS stack is
+  # dev/deps/dist's, and a stray brew dylib brings a second OpenSSL runtime
+  if grep -q '/opt/homebrew/' <<<"$linkage"; then
+    die "$lib.dylib links a Homebrew library: $(grep '/opt/homebrew/' <<<"$linkage" | tr -s ' ')"
   fi
   # any shared libcurl brings its own TLS library: Apple's is LibreSSL,
   # Homebrew's openssl@4, and commo's SSL_CTX callbacks crash on both (#157)

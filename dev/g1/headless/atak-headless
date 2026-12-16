@@ -75,6 +75,12 @@ if [[ ! -d "$OUT" ]] \
   touch "$OUT"
 fi
 
+# commo loads OpenSSL's legacy provider (client .p12 files use RC2/3DES).
+# dev/deps builds OpenSSL with a root-only, empty MODULESDIR (#386), so,
+# as the app does (CommsRuntime.swift), point OPENSSL_MODULES at the
+# provider dev/deps built; an OPENSSL_MODULES already set wins.
+export OPENSSL_MODULES="${OPENSSL_MODULES:-${MACTAK_DEPS_DIST:-$G1/../deps/dist}/lib/ossl-modules}"
+
 exec "$JDK/bin/java" \
   -classpath "$CP:$OUT" \
   -Djava.library.path="$DIST" \

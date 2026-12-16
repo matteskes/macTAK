@@ -10,9 +10,9 @@ source: `SOURCE-OFFER.md` (GPL-3.0, section 6).
 ## Abseil — 20260817.0
 
 - SPDX / terms: Apache-2.0
-- Origin: https://github.com/abseil/abseil-cpp
-- Shipped as: Contents/Frameworks/libabsl_*.dylib (96)
-- Note: protobuf's runtime; the engine's C++ library set
+- Origin: https://github.com/abseil/abseil-cpp/releases/download/20260817.0/abseil-cpp-20260817.0.tar.gz
+- Shipped as: Contents/Frameworks/libabsl_*.dylib (79)
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; protobuf's runtime; only the libraries commo uses ship (-dead_strip_dylibs)
 
 ```text
 
@@ -6323,6 +6323,37 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## JSON for Modern C++ (nlohmann-json) — 3.12.0
+
+- SPDX / terms: MIT
+- Origin: https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+- Shipped as: compiled into Contents/Frameworks/libtakengine.dylib (header only, through tinygltf)
+- Note: unpacked by dev/deps/build-deps.sh from the deps.lock-pinned, signed tarball; nothing ships as its own file
+
+```text
+MIT License
+
+Copyright (c) 2013-2025 Niels Lohmann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## JSR-305 annotations — 3.0.2
 
 - SPDX / terms: Apache-2.0
@@ -7878,8 +7909,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ## libxml2 — 2.15.4
 
 - SPDX / terms: MIT AND ISC-Veillard
-- Origin: https://gitlab.gnome.org/GNOME/libxml2
+- Origin: https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz
 - Shipped as: Contents/Frameworks/libxml2.16.dylib
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; commo's CoT parser
 
 ```text
 Except where otherwise noted in the source code (e.g. the files dict.c and
@@ -9558,9 +9590,9 @@ Public License instead of this License.
 ## OpenSSL — 3.5.10
 
 - SPDX / terms: Apache-2.0
-- Origin: https://www.openssl.org
-- Shipped as: Contents/Frameworks/libcrypto.3.dylib + libssl.3.dylib
-- Note: the process's single TLS library (commo and curl)
+- Origin: https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+- Shipped as: Contents/Frameworks/libcrypto.3.dylib + libssl.3.dylib + legacy.dylib
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; the process's single TLS library (commo and curl); legacy.dylib is its legacy provider
 
 ```text
 
@@ -9857,12 +9889,12 @@ Copyright information can be found in source files.
  DEALINGS IN THE SOFTWARE.
 ```
 
-## Protocol Buffers — 36.2
+## Protocol Buffers — 37.0
 
 - SPDX / terms: BSD-3-Clause
-- Origin: https://github.com/protocolbuffers/protobuf
-- Shipped as: Contents/Frameworks/libprotobuf-lite.36.2.0.dylib + libutf8_range.36.2.0.dylib + libutf8_validity.36.2.0.dylib
-- Note: commo's wire format
+- Origin: https://github.com/protocolbuffers/protobuf/releases/download/v37.0/protobuf-37.0.tar.gz
+- Shipped as: Contents/Frameworks/libprotobuf-lite.37.0.0.dylib + libutf8_range.37.0.0.dylib + libutf8_validity.37.0.0.dylib
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; commo's wire format; protoc generates commo's C++ and never ships
 
 ```text
 Copyright 2008 Google Inc.  All rights reserved.

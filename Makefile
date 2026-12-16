@@ -269,12 +269,17 @@ app:
 # comms job's) and src/. The comms tests run every leg: TCP, mutual TLS
 # and QUIC, whose fake server runs in the aioquic venv (quic-venv.sh).
 # NSUnbufferedIO: XCTest's lines reach a pipe (CI's log) as they happen.
+# commo's enrollment writes legacy PKCS#12 (RC2/3DES), so OpenSSL needs its
+# legacy provider. dev/deps' OpenSSL looks only in a root-only empty
+# MODULESDIR (#386), so the tests point OPENSSL_MODULES at dist's, as the
+# app points it at its Frameworks (CommsRuntime.swift).
 test-app:
 	@[ -f dev/g1/native-dist/libcommoncommo.dylib ] \
 		|| { echo "test-app: no commo in dev/g1/native-dist — run dev/g1/build-commo.sh" >&2; exit 1; }
 	swift build --package-path app --build-tests
 	@python="$$(bash dev/g1/headless/test/quic-venv.sh)" && \
 		NSUnbufferedIO=YES MACTAK_QUIC_PYTHON="$$python" MACTAK_REQUIRE_ALL_LEGS=1 \
+		OPENSSL_MODULES="$${OPENSSL_MODULES:-$${MACTAK_DEPS_DIST:-$(CURDIR)/dev/deps/dist}/lib/ossl-modules}" \
 		swift test --package-path app
 
 # G3.1's name for the comms tests, which test-app now runs.

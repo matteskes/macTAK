@@ -1,16 +1,17 @@
 # macTAK's own native libraries
 
 `build-deps.sh` builds the native libraries macTAK ships from the source
-tarballs pinned in `deps.lock` into `dev/deps/dist`: gettext's libintl,
-PCRE2, glib, MDB Tools' libmdb, minizip, uriparser,
+tarballs pinned in `deps.lock` into `dev/deps/dist`: OpenSSL 3, libxml2,
+abseil, protobuf (and its protoc), nlohmann-json's header, gettext's
+libintl, PCRE2, glib, MDB Tools' libmdb, minizip, uriparser,
 freexl, libKML (with Boost's headers), assimp, zstd, liblzma (xz),
 libjpeg-turbo, libwebp, libtiff, OpenJPEG, sqlite, GEOS, librttopo, PROJ,
-GDAL and libspatialite.
-Issue #386 moves the rest off Homebrew the same way, a few libraries per PR;
-until it's done, `homebrew-allowlist.txt` names the Homebrew packages the
-app may still ship. `dev/g1/build-native.sh` runs it
-first, and the engine, the JNI glue and GDAL's Java bindings
-(`dev/g2/fetch-gdal-java.sh`) link the result. It's a no-op when
+GDAL and libspatialite. Since part e of issue #386 the app ships no
+Homebrew library; `homebrew-allowlist.txt` is empty until #386's last PR
+deletes it. `dev/g1/build-native.sh` and `dev/g1/build-commo.sh` run it
+first, and the engine, the JNI glue, commo (with its static curl and
+ngtcp2) and GDAL's Java bindings (`dev/g2/fetch-gdal-java.sh`) link the
+result. It's a no-op when
 `dist/BUILD-STAMP` matches the pins and the script; CI caches `dist` on the
 same inputs.
 
@@ -37,13 +38,17 @@ This build:
 - **pins the version.** A GDAL bump is one line in `deps.lock`.
 
 It takes no library from Homebrew any more, only the build tools cmake,
-ninja, meson and pkgconf. Those, and every Homebrew package the engine build uses
-or the app ships,
-are pinned in `Brewfile.lock.json`; `brew-pins.py` checks them before each
+ninja, meson and pkgconf. Those, and every Homebrew package the builds and
+tests use, are pinned in `Brewfile.lock.json`; `brew-pins.py` checks them before each
 build (#151; CONTRIBUTING.md, "Moving a Homebrew pin").
 
 | Library | Built with | Left out |
 |---|---|---|
+| OpenSSL | libssl, libcrypto and the legacy provider (`ossl-modules/legacy.dylib`, for RC2 and 3DES in PKCS#12 files); config, provider and engine folders compiled in as a folder under `/var/empty`, which only root can write | the `openssl` tool, docs, tests, zlib, SSLv3 |
+| libxml2 | the legacy API, as Homebrew's, and macOS's iconv and zlib | Python, readline, ICU, modules, HTTP, the `xmllint` tools, tests, docs |
+| abseil | shared libraries, C++17; commo links with `-dead_strip_dylibs`, so only the ones it calls ship | tests and test helpers |
+| protobuf | libprotobuf-lite (commo's runtime) and protoc, which generates commo's C++ at build time and never ships | zlib, tests, conformance, examples |
+| nlohmann-json | `json.hpp` and `json_fwd.hpp`, for the engine's tinygltf; nothing is built | everything else in the tarball |
 | gettext | libintl only, from `gettext-runtime/intl`, with NLS on (with it off, gettext installs no libintl) | every gettext tool, libasprintf, libtextstyle, Java and C# support, the C++ API |
 | PCRE2 | the 8-bit library with Unicode | JIT, the 16- and 32-bit libraries; `pcre2grep`, `pcre2test` and libpcre2-posix are built but not shipped |
 | glib | glib, gobject, gio, gmodule and gthread on libintl and PCRE2 above, and macOS's libffi, zlib and iconv | NLS (its own translations), introspection data, tests, docs, man pages, dtrace, sysprof; its tools and libgirepository are built but not shipped |

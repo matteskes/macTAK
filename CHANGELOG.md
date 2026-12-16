@@ -338,6 +338,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     for glib's build.
   - **Homebrew allowlist:** 8 packages down to 4: abseil, libxml2,
     OpenSSL and protobuf.
+- Part e of #386: commo's libraries leave Homebrew, so the app ships no
+  Homebrew library at all.
+  - **Built in `dev/deps`:** OpenSSL 3.5.10 (with its legacy provider),
+    libxml2 2.15.4, abseil 20260817.0 and protobuf 37.0, at the Homebrew
+    pins they replace (the licence inventory's protobuf row, still at
+    36.2, is corrected). commo, its static curl and ngtcp2 build against
+    them, and `dev/deps`' own protoc generates commo's C++.
+  - **OpenSSL reads no config from the build machine:** its built-in
+    config, provider and engine folders point at a folder under
+    `/var/empty`, which only root can write, instead of Homebrew's or the
+    build folder. The app keeps pointing it at the bundled legacy
+    provider; `atak-headless` and `make test-app`, which run commo
+    outside the app, now point `OPENSSL_MODULES` at `dev/deps`' copy.
+  - **Fewer abseil libraries:** commo links with `-dead_strip_dylibs`, so
+    the app ships only the abseil libraries commo and protobuf-lite load:
+    79, down from 96. protobuf-lite alone links 79.
+  - **nlohmann-json** (the JSON header the engine's glTF loader compiles
+    in) comes from its signed release instead of Homebrew, and gains the
+    licence inventory row it was missing.
+  - **Homebrew allowlist:** empty. Homebrew still provides the build
+    tools, and openssl@3's command-line tool for the TLS tests'
+    throwaway certificates.
+  - **gettext's download** comes from GNU's main server: the mirror
+    redirector sent it to a mirror with a broken certificate.
 - `AppDelegate.init`, the app's wiring, is split into named steps (audit
   S1, #381): the stores and the file-import setup become static factories
   in `AppDelegateSetup.swift`, the Data Packages list a factory too, and

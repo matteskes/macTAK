@@ -66,13 +66,12 @@ jobs:
         run: brew update --quiet
 
       - name: Install engine + comms dependencies (Homebrew)
-        # build-native.sh + build-commo.sh preflight lists; protoc ships with protobuf
+        # build tools; openssl@3 is only the CLI for the TLS tests' throwaway PKI
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: >
-          brew install cmake ninja meson pkgconf gdal nlohmann-json googletest openssl@3 libxml2
-          protobuf abseil
+          brew install cmake ninja meson pkgconf gdal googletest openssl@3
 
       - name: Set up Zulu 21 (arm64)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -85,11 +84,11 @@ jobs:
       - name: Kernel jars (dev/g1/kernel/build-kernel-jars.sh, verbatim)
         run: bash dev/g1/kernel/build-kernel-jars.sh
 
-      - name: Cache macTAK's own GDAL/PROJ/libspatialite (dev/deps/dist)
-        # dev/deps/build-deps.sh (run by build-native.sh) builds them from
-        # deps.lock's pins, without curl or OpenSSL 4, and skips the build
-        # when dist/BUILD-STAMP matches. Keyed on the pins, the script and
-        # the Homebrew libraries they link (Brewfile.lock.json).
+      - name: Cache macTAK's own libraries (dev/deps/dist)
+        # dev/deps/build-deps.sh (run by build-native.sh and build-commo.sh)
+        # builds them, and commo's OpenSSL, libxml2, protobuf and abseil,
+        # from deps.lock's pins and skips the build when dist/BUILD-STAMP
+        # matches. Keyed on the pins, the script and the recipes.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: dev/deps/dist
