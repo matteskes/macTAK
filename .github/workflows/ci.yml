@@ -745,7 +745,9 @@ jobs:
     # macOS 27, the app's floor: a package built for 27 doesn't launch on 26.
     # xcode-27 is GitHub's macOS 27 image, a preview (dev/g3/NOTES.md trap 3).
     runs-on: xcode-27
-    timeout-minutes: 20
+    # 45: it normally restores the dev/deps cache commo-stack saved, but
+    # builds the libraries itself (~28 min) if that cache is gone.
+    timeout-minutes: 45
     steps:
       - name: Check out macTAK
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -834,7 +836,10 @@ jobs:
     # toolchain (xcode-27 is GitHub's macOS 27 image, a preview;
     # dev/g3/NOTES.md trap 3).
     runs-on: xcode-27
-    timeout-minutes: 30
+    # 60: on a dev/deps cache miss (new pins, or a new SDK in the key) it
+    # builds every dev/deps library (~28 min) before commo; at 30 it timed
+    # out, so the cache was never saved and every run missed.
+    timeout-minutes: 60
     steps:
       - name: Check out macTAK
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

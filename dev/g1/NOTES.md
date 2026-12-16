@@ -3857,7 +3857,11 @@ failed loading libtakengine: glib, built against the 27 SDK, calls
 The cache key and `build-deps.sh`'s BUILD-STAMP now include
 `xcrun --show-sdk-version`, so a dist is reused only on the SDK it was
 built with. (This was already possible on main since PR d; it showed
-up here.)
+up here.) The first xcode-27 run under the new key then built every
+dev/deps library (~28 min) inside commo-stack's 30-minute limit and was
+cancelled; a job that doesn't finish never saves its cache, so it would
+have missed every time. commo-stack's limit is now 60 minutes (as
+native-engine's) and shell-compile's 45, for when it misses too.
 
 **gettext's download** moved from `ftpmirror.gnu.org`, whose redirect
 sent the first build to a mirror with a mismatched certificate (curl 60,
