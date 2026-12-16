@@ -4,10 +4,6 @@
 # Checked by dev/deps/check-provenance.py against a staged
 # RUNTIME-MANIFEST.txt.
 abseil
-gettext
-glib
 libxml2
-mdbtools
 openssl@3
-pcre2
 protobuf

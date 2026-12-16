@@ -1,7 +1,8 @@
 # macTAK's own native libraries
 
 `build-deps.sh` builds the native libraries macTAK ships from the source
-tarballs pinned in `deps.lock` into `dev/deps/dist`: minizip, uriparser,
+tarballs pinned in `deps.lock` into `dev/deps/dist`: gettext's libintl,
+PCRE2, glib, MDB Tools' libmdb, minizip, uriparser,
 freexl, libKML (with Boost's headers), assimp, zstd, liblzma (xz),
 libjpeg-turbo, libwebp, libtiff, OpenJPEG, sqlite, GEOS, librttopo, PROJ,
 GDAL and libspatialite.
@@ -36,13 +37,17 @@ This build:
 - **pins the version.** A GDAL bump is one line in `deps.lock`.
 
 It takes no library from Homebrew any more, only the build tools cmake,
-ninja and pkgconf. Those, and every Homebrew package the engine build uses
+ninja, meson and pkgconf. Those, and every Homebrew package the engine build uses
 or the app ships,
 are pinned in `Brewfile.lock.json`; `brew-pins.py` checks them before each
 build (#151; CONTRIBUTING.md, "Moving a Homebrew pin").
 
 | Library | Built with | Left out |
 |---|---|---|
+| gettext | libintl only, from `gettext-runtime/intl`, with NLS on (with it off, gettext installs no libintl) | every gettext tool, libasprintf, libtextstyle, Java and C# support, the C++ API |
+| PCRE2 | the 8-bit library with Unicode | JIT, the 16- and 32-bit libraries; `pcre2grep`, `pcre2test` and libpcre2-posix are built but not shipped |
+| glib | glib, gobject, gio, gmodule and gthread on libintl and PCRE2 above, and macOS's libffi, zlib and iconv | NLS (its own translations), introspection data, tests, docs, man pages, dtrace, sysprof; its tools and libgirepository are built but not shipped |
+| MDB Tools | libmdb on glib above (the engine's Access reader, for FalconView DRW and LPT files) | the `mdb-*` tools, libmdbsql, the ODBC driver, man pages, bash completion |
 | zstd | the library only | legacy (pre-0.8) frame decoding, the `zstd` tool, contrib, tests |
 | xz | liblzma only (0BSD) | the GPL `xz`, `xzdec`, `lzmadec` and `lzmainfo` tools, scripts, NLS, docs |
 | libjpeg-turbo | libjpeg.8 (the jpeg8 ABI) | the TurboJPEG API, tools, tests |

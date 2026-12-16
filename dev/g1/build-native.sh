@@ -79,12 +79,12 @@ gzip -t "$TINYGLTF_TGZ" 2>/dev/null \
   || die "$TINYGLTF_TGZ is missing or an LFS pointer — (cd src && git lfs pull --include=depends/tinygltf-2.4.1-mod.tar.gz)"
 compgen -G "$G1/jni-include/*.h" >/dev/null \
   || die "no JNI headers in $G1/jni-include — run dev/g1/kernel/build-kernel-jars.sh"
-# 5.5 adds mdbtools + glib (formats/msaccess; mdbtools.h includes glib.h)
-# and openssl@3 (the glue's libcurl client). sqlite, GEOS, GDAL, PROJ,
-# libspatialite, minizip and assimp (the ASSIMP scene SPI) are not Homebrew's:
-# dev/deps builds them from upstream source (below; issue #386), without curl
-# or OpenSSL 4.
-BREW_LINKED=(nlohmann-json googletest libxml2 mdbtools glib gettext pcre2 openssl@3)
+# 5.5 adds openssl@3 (the glue's libcurl client). sqlite, GEOS, GDAL, PROJ,
+# libspatialite, minizip, assimp (the ASSIMP scene SPI), glib, mdbtools (5.5's
+# formats/msaccess; mdbtools.h includes glib.h) and glib's own gettext and pcre2
+# are not Homebrew's: dev/deps builds them from upstream source (below; issue
+# #386), without curl or OpenSSL 4.
+BREW_LINKED=(nlohmann-json googletest libxml2 openssl@3)
 for f in "${BREW_LINKED[@]}"; do
   brew list --versions "$f" >/dev/null 2>&1 \
     || die "brew formula missing: $f
@@ -92,7 +92,6 @@ for f in "${BREW_LINKED[@]}"; do
 done
 # ... at the versions Brewfile.lock.json pins (#151); a drift fails here, not later
 python3 -I "$DEV/deps/brew-pins.py" "${BREW_LINKED[@]}" cmake ninja || die "Homebrew drifted from Brewfile.lock.json (above)"
-GLIB="$(brew --prefix glib)"
 OPENSSL="$(brew --prefix openssl@3)"
 
 # GLES slot: the G0 no-op stub (default; CI has no ANGLE) or the ANGLE
@@ -120,6 +119,9 @@ DEPS="${MACTAK_DEPS_DIST:-$ROOT/dev/deps/dist}"
 bash "$ROOT/dev/deps/build-deps.sh"
 [[ -f "$DEPS/lib/libgdal.dylib" && -f "$DEPS/lib/libproj.dylib" && -f "$DEPS/lib/libspatialite.dylib" ]] \
   || die "dev/deps/build-deps.sh left no GDAL/PROJ/libspatialite in $DEPS"
+# glib (mdbtools.h includes glib.h) lives here too: the @GLIB@ include paths
+# below point into dev/deps/dist
+GLIB="$DEPS"
 
 # curl, static on openssl@3 (fetch-curl.sh, cached; commo links the same
 # build). The engine's curl users had Apple's /usr/lib/libcurl, whose TLS is

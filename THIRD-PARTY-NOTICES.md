@@ -4657,9 +4657,9 @@ That's all there is to it!
 ## gettext (libintl) — 1.0
 
 - SPDX / terms: GPL-3.0-or-later AND LGPL-2.1-or-later
-- Origin: https://www.gnu.org/software/gettext/
+- Origin: https://ftpmirror.gnu.org/gettext/gettext-1.0.tar.gz
 - Shipped as: Contents/Frameworks/libintl.8.dylib
-- Note: only libintl (LGPL-2.1+ parts) ships; glib dependency
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; only libintl (LGPL-2.1+ parts) ships; glib dependency
 
 ```text
                   GNU LESSER GENERAL PUBLIC LICENSE
@@ -5166,12 +5166,12 @@ necessary.  Here is a sample; alter the names:
 That's all there is to it!
 ```
 
-## glib — 2.90.1
+## glib — 2.90.2
 
 - SPDX / terms: LGPL-2.1-or-later
-- Origin: https://gitlab.gnome.org/GNOME/glib
+- Origin: https://download.gnome.org/sources/glib/2.90/glib-2.90.2.tar.xz
 - Shipped as: Contents/Frameworks/libglib-2.0.0.dylib
-- Note: mdbtools dependency; dynamically linked (LGPL section 4)
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; mdbtools dependency; dynamically linked (LGPL section 4)
 
 ```text
                   GNU LESSER GENERAL PUBLIC LICENSE
@@ -7911,9 +7911,9 @@ THE SOFTWARE.
 ## MDB Tools (libmdb) — 1.0.1
 
 - SPDX / terms: GPL-2.0-or-later
-- Origin: https://github.com/mdbtools/mdbtools
+- Origin: https://github.com/mdbtools/mdbtools/releases/download/v1.0.1/mdbtools-1.0.1.tar.gz
 - Shipped as: Contents/Frameworks/libmdb.3.dylib
-- Note: GPL-family: rides under macTAK's GPL-3.0 via its or-later clause; MS Access reader (engine)
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; GPL-family: rides under macTAK's GPL-3.0 via its or-later clause; MS Access reader (engine)
 
 ```text
                     GNU GENERAL PUBLIC LICENSE
@@ -9777,9 +9777,9 @@ SOFTWARE.
 ## PCRE2 — 10.49
 
 - SPDX / terms: PCRE2-licence (BSD-style)
-- Origin: https://github.com/PCRE2Project/pcre2
+- Origin: https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2
 - Shipped as: Contents/Frameworks/libpcre2-8.0.dylib
-- Note: glib dependency
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; 8-bit library only, no JIT; glib dependency
 
 ```text
 PCRE2 LICENCE

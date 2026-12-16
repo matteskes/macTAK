@@ -8,14 +8,10 @@
 # --- loaded at run time: app/bundle.sh ships these in Contents/Frameworks
 # (dev/deps/stage-runtime.py); `brew-pins.py --closure` fails on any library
 # the engine loads from a package not listed here
-# (minizip, uriparser, freexl, libkml and assimp: dev/deps builds them from
-# upstream source, issue #386)
+# (minizip, uriparser, freexl, libkml, assimp, mdbtools, glib and its gettext
+# and pcre2: dev/deps builds them from upstream source, issue #386)
 # the engine
 brew "libxml2"
-brew "mdbtools"          # MS Access reader, with glib and its gettext and pcre2
-brew "glib"
-brew "gettext"
-brew "pcre2"
 # commo
 brew "openssl@3"         # the process's one TLS library
 brew "protobuf"
@@ -25,6 +21,7 @@ brew "abseil"            # protobuf's
 # --- build and test only
 brew "cmake"
 brew "ninja"
+brew "meson"             # dev/deps: glib's build
 brew "pkgconf"           # dev/deps, fetch-curl.sh, fetch-ngtcp2.sh
 brew "swig"              # GDAL's Java bindings (dev/g2/fetch-gdal-java.sh)
 brew "googletest"        # the engine's GTest canary and dev/g1/jni-tests

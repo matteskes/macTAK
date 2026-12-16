@@ -25,6 +25,10 @@
 #
 # name           version  sha256   url   verify  cpe  anitya  search
 # issue #386: Homebrew's bottles, now from upstream source
+gettext          1.0      85d99b79c981a404874c02e0342176cf75c7698e2b51fe41031cf6526d974f1a  https://ftpmirror.gnu.org/gettext/gettext-1.0.tar.gz  gpg  gnu:gettext  898  gettext
+pcre2            10.49    53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384  https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2  gpg  pcre:pcre2  5832  PCRE2
+glib             2.90.2   edf473b4f5ee70a31d2410622ee605dc4a2c8c46dbc0ec53c9abbaf3960232fd  https://download.gnome.org/sources/glib/2.90/glib-2.90.2.tar.xz  upstream  gnome:glib  10024  GLib
+mdbtools         1.0.1    ff9c425a88bc20bf9318a332eec50b17e77896eef65a0e69415ccb4e396d1812  https://github.com/mdbtools/mdbtools/releases/download/v1.0.1/mdbtools-1.0.1.tar.gz  self  mdbtools_project:mdbtools  226961  mdbtools
 minizip          1.4      02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584  https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz  upstream  zlib:zlib  5303  minizip
 uriparser        1.0.3    5daa0757f9866af8535398e7a49278faa6af1ff81695c9280c3a5a424bb328c6  https://github.com/uriparser/uriparser/releases/download/uriparser-1.0.3/uriparser-1.0.3.tar.bz2  self  uriparser_project:uriparser  10160  uriparser
 freexl           2.0.0    176705f1de58ab7c1eebbf5c6de46ab76fcd8b856508dbd28f5648f7c6e1a7f0  https://www.gaia-gis.it/gaia-sins/freexl-sources/freexl-2.0.0.tar.gz  self  gaia-gis:freexl  855  freexl

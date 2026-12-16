@@ -166,7 +166,7 @@ from the pinned GPL-3.0 `src/`. Clean.
 
 ### F8 — Test/docs-only dependencies: CONFIRMED out of scope
 
-The Brewfile's "build and test only" formulas (cmake, ninja, pkgconf,
+The Brewfile's "build and test only" formulas (cmake, ninja, meson, pkgconf,
 swig, googletest, nlohmann-json, the network tests' gdal CLI) and the
 kernel's `testImplementation` jars (junit, j3d-geom) never enter the
 bundle — they are absent from `RUNTIME-MANIFEST.txt` and
