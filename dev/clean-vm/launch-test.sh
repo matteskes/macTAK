@@ -143,7 +143,7 @@ tidy() {
             revert_vm || true
         fi
     fi
-    ((status == 0)) && say "PASS" || true
+    if ((status == 0)); then say "PASS"; fi
 }
 trap tidy EXIT
 
