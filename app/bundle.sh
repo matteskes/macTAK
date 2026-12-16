@@ -97,8 +97,9 @@ for f in "$DIST/libcommoncommo.dylib" "$DIST/libcommoncommojni.dylib"; do
 done
 # OpenSSL's legacy provider, which commo loads for PKCS#12 files in RC2 or
 # 3DES (ATAK's own, and the Keychain's exports); the app points
-# OPENSSL_MODULES at Frameworks (CommsRuntime.swift, G3 trap 7)
-legacy="$(brew --prefix openssl@3)/lib/ossl-modules/legacy.dylib"
+# OPENSSL_MODULES at Frameworks (CommsRuntime.swift, G3 trap 7). dev/deps
+# builds it with the OpenSSL commo links (#386).
+legacy="$DEPS/lib/ossl-modules/legacy.dylib"
 [[ -f "$legacy" ]] || { echo "bundle.sh: no OpenSSL legacy provider at $legacy" >&2; exit 1; }
 roots+=("$legacy")
 python3 -I "$REPO/dev/deps/stage-runtime.py" "$FRAMEWORKS" "${roots[@]}"

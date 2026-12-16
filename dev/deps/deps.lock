@@ -25,7 +25,7 @@
 #
 # name           version  sha256   url   verify  cpe  anitya  search
 # issue #386: Homebrew's bottles, now from upstream source
-gettext          1.0      85d99b79c981a404874c02e0342176cf75c7698e2b51fe41031cf6526d974f1a  https://ftpmirror.gnu.org/gettext/gettext-1.0.tar.gz  gpg  gnu:gettext  898  gettext
+gettext          1.0      85d99b79c981a404874c02e0342176cf75c7698e2b51fe41031cf6526d974f1a  https://ftp.gnu.org/gnu/gettext/gettext-1.0.tar.gz  gpg  gnu:gettext  898  gettext
 pcre2            10.49    53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384  https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2  gpg  pcre:pcre2  5832  PCRE2
 glib             2.90.2   edf473b4f5ee70a31d2410622ee605dc4a2c8c46dbc0ec53c9abbaf3960232fd  https://download.gnome.org/sources/glib/2.90/glib-2.90.2.tar.xz  upstream  gnome:glib  10024  GLib
 mdbtools         1.0.1    ff9c425a88bc20bf9318a332eec50b17e77896eef65a0e69415ccb4e396d1812  https://github.com/mdbtools/mdbtools/releases/download/v1.0.1/mdbtools-1.0.1.tar.gz  self  mdbtools_project:mdbtools  226961  mdbtools
@@ -47,3 +47,8 @@ librttopo        1.1.0    a77d8b787ba13f685de819348d5146f9f6ec56fd3bcf71e880dfc5
 proj             9.9.0    791a0610547eeabb17006cfd49cdbd2034f3240f47ed5e88a1031811f4e2bcf3  https://github.com/OSGeo/PROJ/releases/download/9.9.0/proj-9.9.0.tar.gz  self  -  9463  PROJ
 gdal             3.13.3   5e0c388d83da2d686cc00a40272882432cdb54edff43d4af173e532844a0a0ea  https://github.com/OSGeo/gdal/releases/download/v3.13.3/gdal-3.13.3.tar.gz  self  osgeo:gdal  881  GDAL
 libspatialite    5.1.0    43be2dd349daffe016dd1400c5d11285828c22fea35ca5109f21f3ed50605080  https://www.gaia-gis.it/gaia-sins/libspatialite-sources/libspatialite-5.1.0.tar.gz  self  -  1723  libspatialite
+openssl          3.5.10   809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz  upstream  openssl:openssl  2566  OpenSSL
+libxml2          2.15.4   98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821  https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz  upstream  xmlsoft:libxml2  1783  libxml2
+abseil           20260817.0  f7e05179df39c45434cad433f5783840bb3788ef322976f9138bc6b72b3a107d  https://github.com/abseil/abseil-cpp/releases/download/20260817.0/abseil-cpp-20260817.0.tar.gz  self  abseil:common_libraries  115295  Abseil
+protobuf         37.0     d754516f16e6b7ebe8a7bb7584e58660732cfff9e26a06d559153d72ed52467d  https://github.com/protocolbuffers/protobuf/releases/download/v37.0/protobuf-37.0.tar.gz  self  google:protobuf  391960  protobuf
+nlohmann-json    3.12.0   42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa  https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz  gpg  nlohmann:json  11152  nlohmann

@@ -131,8 +131,7 @@ jobs:
         # + the build-commo.sh preflight list: the layer canary below runs
         # atak-headless, which is one JVM with both stacks since G1.4.
         run: >
-          brew install cmake ninja meson pkgconf gdal nlohmann-json googletest openssl@3 libxml2
-          protobuf abseil
+          brew install cmake ninja meson pkgconf gdal googletest openssl@3
 
       - name: Set up Zulu 21 (arm64)
         # build-native.sh itself needs no JDK (jni.h is pinned at
@@ -152,16 +151,24 @@ jobs:
         if: needs.changes.outputs.changed == 'true'
         run: bash dev/g1/kernel/build-kernel-jars.sh
 
-      - name: Cache macTAK's own GDAL/PROJ/libspatialite (dev/deps/dist)
-        # dev/deps/build-deps.sh (run by build-native.sh) builds them from
-        # deps.lock's pins, without curl or OpenSSL 4, and skips the build
-        # when dist/BUILD-STAMP matches. Keyed on the pins, the script and
-        # the Homebrew libraries they link (Brewfile.lock.json).
+      - name: SDK version (part of the dev/deps cache key)
+        # A dist built on another runner's SDK can call APIs this
+        # runner's macOS lacks (glib's pipe2 from the 27 SDK on
+        # macos-26), so the key carries the SDK version.
+        id: deps-sdk
+        if: needs.changes.outputs.changed == 'true'
+        run: echo "version=$(xcrun --show-sdk-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache macTAK's own libraries (dev/deps/dist)
+        # dev/deps/build-deps.sh (run by build-native.sh and build-commo.sh)
+        # builds them, and commo's OpenSSL, libxml2, protobuf and abseil,
+        # from deps.lock's pins and skips the build when dist/BUILD-STAMP
+        # matches. Keyed on the pins, the script and the recipes.
         if: needs.changes.outputs.changed == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: dev/deps/dist
-          key: deps-macos-arm64-${{ hashFiles('dev/deps/deps.lock', 'dev/deps/build-deps.sh', 'dev/deps/lib.sh', 'dev/deps/recipes/**', 'Brewfile.lock.json') }}
+          key: deps-macos-arm64-sdk${{ steps.deps-sdk.outputs.version }}-${{ hashFiles('dev/deps/deps.lock', 'dev/deps/build-deps.sh', 'dev/deps/lib.sh', 'dev/deps/recipes/**', 'Brewfile.lock.json') }}
 
       - name: Build engine + canary (dev/g1/build-native.sh, verbatim)
         if: needs.changes.outputs.changed == 'true'
@@ -335,8 +342,7 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: >
-          brew install cmake ninja meson pkgconf gdal nlohmann-json googletest openssl@3 libxml2
-          protobuf abseil swig
+          brew install cmake ninja meson pkgconf gdal googletest openssl@3 swig
 
       - name: Set up Zulu 21 (arm64)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -376,16 +382,24 @@ jobs:
         if: needs.changes.outputs.changed == 'true'
         run: bash dev/g2/smoke/run-window.sh --compile-only
 
-      - name: Cache macTAK's own GDAL/PROJ/libspatialite (dev/deps/dist)
-        # dev/deps/build-deps.sh (run by build-native.sh) builds them from
-        # deps.lock's pins, without curl or OpenSSL 4, and skips the build
-        # when dist/BUILD-STAMP matches. Keyed on the pins, the script and
-        # the Homebrew libraries they link (Brewfile.lock.json).
+      - name: SDK version (part of the dev/deps cache key)
+        # A dist built on another runner's SDK can call APIs this
+        # runner's macOS lacks (glib's pipe2 from the 27 SDK on
+        # macos-26), so the key carries the SDK version.
+        id: deps-sdk
+        if: needs.changes.outputs.changed == 'true'
+        run: echo "version=$(xcrun --show-sdk-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache macTAK's own libraries (dev/deps/dist)
+        # dev/deps/build-deps.sh (run by build-native.sh and build-commo.sh)
+        # builds them, and commo's OpenSSL, libxml2, protobuf and abseil,
+        # from deps.lock's pins and skips the build when dist/BUILD-STAMP
+        # matches. Keyed on the pins, the script and the recipes.
         if: needs.changes.outputs.changed == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: dev/deps/dist
-          key: deps-macos-arm64-${{ hashFiles('dev/deps/deps.lock', 'dev/deps/build-deps.sh', 'dev/deps/lib.sh', 'dev/deps/recipes/**', 'Brewfile.lock.json') }}
+          key: deps-macos-arm64-sdk${{ steps.deps-sdk.outputs.version }}-${{ hashFiles('dev/deps/deps.lock', 'dev/deps/build-deps.sh', 'dev/deps/lib.sh', 'dev/deps/recipes/**', 'Brewfile.lock.json') }}
 
       - name: Build engine + glue with ANGLE in the GLES slot
         if: needs.changes.outputs.changed == 'true'
@@ -731,7 +745,9 @@ jobs:
     # macOS 27, the app's floor: a package built for 27 doesn't launch on 26.
     # xcode-27 is GitHub's macOS 27 image, a preview (dev/g3/NOTES.md trap 3).
     runs-on: xcode-27
-    timeout-minutes: 20
+    # 45: it normally restores the dev/deps cache commo-stack saved, but
+    # builds the libraries itself (~28 min) if that cache is gone.
+    timeout-minutes: 45
     steps:
       - name: Check out macTAK
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -754,15 +770,38 @@ jobs:
         if: needs.changes.outputs.changed == 'true'
         run: brew update --quiet
 
-      - name: Install commo's runtime libraries (Homebrew)
-        # What libcommoncommo.dylib links (otool -L): openssl@3, libxml2,
-        # protobuf and its abseil. openssl@3's CLI also makes the TLS legs'
-        # throwaway PKI.
+      - name: Install the build tools and openssl's CLI (Homebrew)
+        # libcommoncommo.dylib links dev/deps/dist's OpenSSL, libxml2,
+        # protobuf and abseil at their absolute build path (its rpath), so
+        # this job restores or builds the same dist (#386). openssl@3 is only
+        # the CLI that makes the TLS tests' throwaway PKI.
         if: needs.changes.outputs.changed == 'true'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
-        run: brew install openssl@3 libxml2 protobuf
+        run: brew install cmake ninja meson pkgconf openssl@3
+
+      - name: SDK version (part of the dev/deps cache key)
+        # A dist built on another runner's SDK can call APIs this
+        # runner's macOS lacks (glib's pipe2 from the 27 SDK on
+        # macos-26), so the key carries the SDK version.
+        id: deps-sdk
+        if: needs.changes.outputs.changed == 'true'
+        run: echo "version=$(xcrun --show-sdk-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache macTAK's own libraries (dev/deps/dist)
+        # dev/deps/build-deps.sh builds OpenSSL, libxml2, protobuf, abseil and
+        # the engine's libraries from deps.lock's pins (#386); commo links
+        # them at this path, and the build skips when dist/BUILD-STAMP matches.
+        if: needs.changes.outputs.changed == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dev/deps/dist
+          key: deps-macos-arm64-sdk${{ steps.deps-sdk.outputs.version }}-${{ hashFiles('dev/deps/deps.lock', 'dev/deps/build-deps.sh', 'dev/deps/lib.sh', 'dev/deps/recipes/**', 'Brewfile.lock.json') }}
+
+      - name: Build macTAK's own libraries on a cache miss (dev/deps/build-deps.sh)
+        if: needs.changes.outputs.changed == 'true'
+        run: bash dev/deps/build-deps.sh
 
       - name: Download the comms job's commo and curl headers into dev/g1
         # native-dist/ (commo) and build-curl/prefix/include/ (the curl
@@ -797,7 +836,10 @@ jobs:
     # toolchain (xcode-27 is GitHub's macOS 27 image, a preview;
     # dev/g3/NOTES.md trap 3).
     runs-on: xcode-27
-    timeout-minutes: 30
+    # 60: on a dev/deps cache miss (new pins, or a new SDK in the key) it
+    # builds every dev/deps library (~28 min) before commo; at 30 it timed
+    # out, so the cache was never saved and every run missed.
+    timeout-minutes: 60
     steps:
       - name: Check out macTAK
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -825,15 +867,35 @@ jobs:
         if: needs.changes.outputs.changed == 'true'
         run: brew update --quiet
 
-      - name: Install comms dependencies (Homebrew)
-        # build-commo.sh preflight list; protoc ships with protobuf; pkgconf
-        # for fetch-curl.sh and fetch-ngtcp2.sh. libmicrohttpd is built
-        # without HTTPS by fetch-microhttpd.sh, not taken from Homebrew.
+      - name: Install comms build tools (Homebrew)
+        # build-commo.sh runs dev/deps/build-deps.sh for OpenSSL, libxml2,
+        # protobuf (protoc) and abseil (#386): cmake, ninja, meson and
+        # pkgconf; pkgconf also for fetch-curl.sh and fetch-ngtcp2.sh.
+        # openssl@3 is only the CLI that makes the TLS tests' throwaway PKI.
+        # libmicrohttpd is built without HTTPS by fetch-microhttpd.sh.
         if: needs.changes.outputs.changed == 'true'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
-        run: brew install openssl@3 libxml2 protobuf pkgconf
+        run: brew install cmake ninja meson pkgconf openssl@3
+
+      - name: SDK version (part of the dev/deps cache key)
+        # A dist built on another runner's SDK can call APIs this
+        # runner's macOS lacks (glib's pipe2 from the 27 SDK on
+        # macos-26), so the key carries the SDK version.
+        id: deps-sdk
+        if: needs.changes.outputs.changed == 'true'
+        run: echo "version=$(xcrun --show-sdk-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache macTAK's own libraries (dev/deps/dist)
+        # dev/deps/build-deps.sh builds OpenSSL, libxml2, protobuf, abseil and
+        # the engine's libraries from deps.lock's pins (#386); commo links
+        # them at this path, and the build skips when dist/BUILD-STAMP matches.
+        if: needs.changes.outputs.changed == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dev/deps/dist
+          key: deps-macos-arm64-sdk${{ steps.deps-sdk.outputs.version }}-${{ hashFiles('dev/deps/deps.lock', 'dev/deps/build-deps.sh', 'dev/deps/lib.sh', 'dev/deps/recipes/**', 'Brewfile.lock.json') }}
 
       - name: Set up Zulu 21 (arm64) — javac -h writes the JNI headers, 21 runs the canaries
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0

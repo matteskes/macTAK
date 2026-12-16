@@ -3,8 +3,9 @@
 // commo loads OpenSSL's legacy provider in every Commo constructor
 // (CryptoUtil::staticInit): PKCS#12 files from TAK servers, and the
 // Keychain's own exports, use RC2 and 3DES. OpenSSL looks for the provider
-// in OPENSSL_MODULES, or else in the directory it was built with, which is
-// Homebrew's cellar on the build Mac. app/bundle.sh stages legacy.dylib in
+// in OPENSSL_MODULES, or else in the directory it was built with, which
+// dev/deps sets to a root-only path that never exists (#386), so nothing on
+// the user's Mac can stand in for it. app/bundle.sh stages legacy.dylib in
 // Contents/Frameworks, so the app points OPENSSL_MODULES there before any
 // CommoClient exists (dev/g3/NOTES.md, trap 7).
 

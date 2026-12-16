@@ -22,7 +22,7 @@
 # build leaves even curl_easy_init private to libcommoncommo.
 #
 # usage: fetch-curl.sh               → dev/g1/build-curl/prefix/{bin,include,lib}
-# needs: brew openssl@3, pkg-config, make, curl (the system one fetches)
+# needs: OpenSSL 3 (dev/deps), pkg-config, make, curl (the system one fetches)
 set -euo pipefail
 
 export MACOSX_DEPLOYMENT_TARGET=27.0   # the supported floor (as dev/deps/build-deps.sh)
@@ -41,21 +41,22 @@ die() { printf '[g1-curl] FATAL: %s\n' "$*" >&2; exit 2; }
 for t in curl pkg-config make shasum; do
   command -v "$t" >/dev/null 2>&1 || die "missing tool: $t"
 done
-OPENSSL="$(brew --prefix openssl@3 2>/dev/null || true)"
-[[ -n "$OPENSSL" && -d "$OPENSSL/lib" ]] || die "brew openssl@3 missing — brew install openssl@3"
+DEPS="${MACTAK_DEPS_DIST:-$G1/../deps/dist}"
+OPENSSL="$DEPS"
+[[ -f "$OPENSSL/lib/libssl.dylib" ]] \
+  || die "no OpenSSL in $OPENSSL — run dev/deps/build-deps.sh (build-commo.sh does)"
 # the pin follows Homebrew's curl formula: a curl release (most carry a
-# security fix) fails this until VERSION and SHA256 move too, as a Homebrew
-# release of openssl@3 fails build-commo.sh's pin check (CONTRIBUTING.md,
+# security fix) fails this until VERSION and SHA256 move too (CONTRIBUTING.md,
 # "Moving a Homebrew pin", the security fast path; issue #318)
 python3 -I "$G1/../deps/brew-pins.py" --formula curl "$VERSION" "$SHA256" dev/g1/fetch-curl.sh \
   || die "Homebrew's curl moved past this pin (above)"
 
 # the version file also records the OpenSSL it was built against: a new
-# openssl@3 from brew means a rebuild, not a curl compiled against old headers
+# OpenSSL 3 from dev/deps means a rebuild, not a curl compiled against old headers
 openssl_version="$(PKG_CONFIG_PATH="$OPENSSL/lib/pkgconfig" pkg-config --modversion openssl)"
-STAMP="$PREFIX/.version-$VERSION-openssl-$openssl_version-macos$MACOSX_DEPLOYMENT_TARGET"
+STAMP="$PREFIX/.version-$VERSION-deps-openssl-$openssl_version-macos$MACOSX_DEPLOYMENT_TARGET"
 if [[ -f "$PREFIX/lib/libcurl.a" && -f "$STAMP" ]]; then
-  log "curl $VERSION (openssl@3 $openssl_version) already built in $PREFIX"
+  log "curl $VERSION (dev/deps' OpenSSL $openssl_version) already built in $PREFIX"
   exit 0
 fi
 
@@ -67,9 +68,10 @@ curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$tarball" "$URL"
 echo "$SHA256  $tarball" | shasum -a 256 -c - >/dev/null || die "curl tarball checksum mismatch"
 tar -xjf "$tarball" -C "$WORK"
 
-log "configuring against openssl@3 $openssl_version (static; HTTP(S) and FTP(S) only)"
+log "configuring against dev/deps' OpenSSL $openssl_version (static; HTTP(S) and FTP(S) only)"
 (cd "$WORK/curl-$VERSION" && \
-  PKG_CONFIG_PATH="$OPENSSL/lib/pkgconfig" ./configure \
+  PKG_CONFIG_PATH="$OPENSSL/lib/pkgconfig" \
+  LDFLAGS="-Wl,-rpath,$OPENSSL/lib" ./configure \
     --prefix="$PREFIX" --disable-shared --enable-static \
     --with-openssl="$OPENSSL" --without-ca-bundle --without-ca-path \
     --without-libpsl --without-brotli --without-zstd --without-libidn2 \
@@ -94,4 +96,4 @@ fi
 backends="$("$PREFIX/bin/curl-config" --ssl-backends)"
 grep -q '^OpenSSL' <<<"$backends" || die "curl's TLS backend is not OpenSSL: $backends"
 touch "$STAMP"
-log "PASS: curl $VERSION static on openssl@3 $openssl_version in $PREFIX ($("$PREFIX/bin/curl-config" --protocols | tr '\n' ' '))"
+log "PASS: curl $VERSION static on dev/deps' OpenSSL $openssl_version in $PREFIX ($("$PREFIX/bin/curl-config" --protocols | tr '\n' ' '))"

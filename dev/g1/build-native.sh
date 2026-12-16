@@ -79,12 +79,13 @@ gzip -t "$TINYGLTF_TGZ" 2>/dev/null \
   || die "$TINYGLTF_TGZ is missing or an LFS pointer — (cd src && git lfs pull --include=depends/tinygltf-2.4.1-mod.tar.gz)"
 compgen -G "$G1/jni-include/*.h" >/dev/null \
   || die "no JNI headers in $G1/jni-include — run dev/g1/kernel/build-kernel-jars.sh"
-# 5.5 adds openssl@3 (the glue's libcurl client). sqlite, GEOS, GDAL, PROJ,
+# 5.5 adds OpenSSL 3 for the glue's libcurl client. sqlite, GEOS, GDAL, PROJ,
 # libspatialite, minizip, assimp (the ASSIMP scene SPI), glib, mdbtools (5.5's
-# formats/msaccess; mdbtools.h includes glib.h) and glib's own gettext and pcre2
-# are not Homebrew's: dev/deps builds them from upstream source (below; issue
-# #386), without curl or OpenSSL 4.
-BREW_LINKED=(nlohmann-json googletest libxml2 openssl@3)
+# formats/msaccess; mdbtools.h includes glib.h), glib's own gettext and pcre2,
+# and nlohmann-json, libxml2 and OpenSSL 3 itself are not Homebrew's: dev/deps
+# builds them from upstream source (below; issue #386), without curl or
+# OpenSSL 4.
+BREW_LINKED=(googletest)
 for f in "${BREW_LINKED[@]}"; do
   brew list --versions "$f" >/dev/null 2>&1 \
     || die "brew formula missing: $f
@@ -92,7 +93,6 @@ for f in "${BREW_LINKED[@]}"; do
 done
 # ... at the versions Brewfile.lock.json pins (#151); a drift fails here, not later
 python3 -I "$DEV/deps/brew-pins.py" "${BREW_LINKED[@]}" cmake ninja || die "Homebrew drifted from Brewfile.lock.json (above)"
-OPENSSL="$(brew --prefix openssl@3)"
 
 # GLES slot: the G0 no-op stub (default; CI has no ANGLE) or the ANGLE
 # runtime staged in dev/g2/angle-dist (install name @rpath/libGLESv2.dylib,
@@ -117,14 +117,15 @@ log "preflight ok (root=$ROOT, -j$JOBS, GLES=$GLES)"
 # for an app is dev/stage-runtime.sh's job (#152).
 DEPS="${MACTAK_DEPS_DIST:-$ROOT/dev/deps/dist}"
 bash "$ROOT/dev/deps/build-deps.sh"
+OPENSSL="$DEPS"   # dev/deps' OpenSSL 3, the process's one TLS stack (#386)
 [[ -f "$DEPS/lib/libgdal.dylib" && -f "$DEPS/lib/libproj.dylib" && -f "$DEPS/lib/libspatialite.dylib" ]] \
   || die "dev/deps/build-deps.sh left no GDAL/PROJ/libspatialite in $DEPS"
 # glib (mdbtools.h includes glib.h) lives here too: the @GLIB@ include paths
 # below point into dev/deps/dist
 GLIB="$DEPS"
 
-# curl, static on openssl@3 (fetch-curl.sh, cached; commo links the same
-# build). The engine's curl users had Apple's /usr/lib/libcurl, whose TLS is
+# curl, static on dev/deps' OpenSSL 3 (fetch-curl.sh, cached; commo links
+# the same build). The engine's curl users had Apple's /usr/lib/libcurl, whose TLS is
 # LibreSSL: HttpProtocolHandler's CURLOPT_SSL_CTX_FUNCTION edits curl's
 # SSL_CTX with OpenSSL 3 calls, the mix that crashed commo (#157). libtakengine
 # links the archive and exports curl's API; the JNI glue's curl calls reach
@@ -170,9 +171,9 @@ tiny_gltf_h="$(find "$WORK/tinygltf-src" -name tiny_gltf.h -print -quit)"
 [[ -n "$tiny_gltf_h" ]] || die "no tiny_gltf.h in $(basename "$TINYGLTF_TGZ")"
 cp "$(dirname "$tiny_gltf_h")"/*.h "$WORK/overlay/tinygltf/"
 # the engine includes <tinygltf/json.hpp>; tinygltf's own copy if it ships
-# one, else nlohmann-json (G0's stand-in)
+# one, else dev/deps' nlohmann-json (G0's stand-in)
 json_hpp="$(find "$WORK/tinygltf-src" -name json.hpp -print -quit)"
-cp "${json_hpp:-$(brew --prefix nlohmann-json)/include/nlohmann/json.hpp}" "$WORK/overlay/tinygltf/json.hpp"
+cp "${json_hpp:-$DEPS/include/nlohmann/json.hpp}" "$WORK/overlay/tinygltf/json.hpp"
 # tiny_gltf_loader.h includes "./json.hpp": its own copy, beside it (g55 run 2)
 cp "$TINYGLTFLOADER"/*.h "$TINYGLTFLOADER"/json.hpp "$WORK/overlay/tinygltfloader/"
 
@@ -201,7 +202,7 @@ if(TARGET takengine)
     # Homebrew deps replace the ttp-dist bundle the macOS branch expects.
     target_include_directories(takengine PRIVATE
         @DEPS@/include                  # own GDAL/PROJ/libspatialite (dev/deps), ahead of Homebrew's
-        @CURL@/include                  # curl on openssl@3 (fetch-curl.sh), not the SDK's
+        @CURL@/include                  # curl on dev/deps' OpenSSL 3 (fetch-curl.sh), not the SDK's
         /opt/homebrew/include
         ${SRC}/src/khronos/OpenGL/api   # GLES3/gl3.h (GLES-stub slot)
         ${SRC}/src/khronos/EGL/api      # EGL + KHR/khrplatform.h
@@ -249,14 +250,14 @@ if(TARGET takengine)
     list(REMOVE_ITEM _libs las las_c charset GLESv2)
     list(APPEND _libs @GLES_LIB@)
     list(APPEND _libs @DEPS@/lib/libsqlite3.dylib)
-    # libxml2 (KMLDriverDefinition2 style parsing): keg-only, full path =
-    # the same runtime libgdal already loads. The G0 stub used to no-op
+    # libxml2 (KMLDriverDefinition2 style parsing): dev/deps', the same
+    # runtime libgdal and commo already load. The G0 stub used to no-op
     # these 11 symbols silently (found when ANGLE replaced the stub).
-    list(APPEND _libs /opt/homebrew/opt/libxml2/lib/libxml2.dylib)
+    list(APPEND _libs @DEPS@/lib/libxml2.dylib)
     list(APPEND _libs
         assimp                          # model/ASSIMPSceneSpi.cpp (5.5)
         @CURL@/lib/libcurl.a            # util/URIOfflineCache.cpp, HttpProtocolHandler.cpp (5.5);
-        @OPENSSL@/lib/libssl.dylib      # static curl on openssl@3 (fetch-curl.sh)
+        @OPENSSL@/lib/libssl.dylib      # static curl on dev/deps' OpenSSL 3 (fetch-curl.sh)
         @OPENSSL@/lib/libcrypto.dylib
         z
         "-framework CoreFoundation"     # curl's macOS proxy and resolver config
@@ -293,7 +294,7 @@ if(TARGET takengine)
     target_include_directories(takengine-tests PRIVATE
         ${_takincs}
         @DEPS@/include                  # own GDAL/PROJ/libspatialite (dev/deps), ahead of Homebrew's
-        @CURL@/include                  # curl on openssl@3 (fetch-curl.sh), not the SDK's
+        @CURL@/include                  # curl on dev/deps' OpenSSL 3 (fetch-curl.sh), not the SDK's
         /opt/homebrew/include
         ${SRC}/src/khronos/OpenGL/api
         ${SRC}/src/khronos/EGL/api
@@ -360,7 +361,7 @@ if(TARGET takengine)
         ${JNI_DIR}
         ${WORK}/engine/cpp
         @DEPS@/include                  # own GDAL/PROJ/libspatialite (dev/deps), ahead of Homebrew's
-        @CURL@/include                  # curl on openssl@3 (fetch-curl.sh), not the SDK's
+        @CURL@/include                  # curl on dev/deps' OpenSSL 3 (fetch-curl.sh), not the SDK's
         /opt/homebrew/include
         ${SRC}/src/khronos/OpenGL/api   # GLES3/gl3.h (GLES-stub slot)
         ${SRC}/src/khronos/EGL/api      # EGL + KHR/khrplatform.h
@@ -426,7 +427,7 @@ endif()
     target_include_directories(takengine-jni-tests PRIVATE
         ${_jniincs}
         @DEPS@/include                  # own GDAL/PROJ/libspatialite (dev/deps), ahead of Homebrew's
-        @CURL@/include                  # curl on openssl@3 (fetch-curl.sh), not the SDK's
+        @CURL@/include                  # curl on dev/deps' OpenSSL 3 (fetch-curl.sh), not the SDK's
         /opt/homebrew/include
         ${SRC}/dev/g1/jni-tests
     )
@@ -475,7 +476,7 @@ endif()
     target_include_directories(takengine-jni-tests-module PRIVATE
         ${_jniincs}
         @DEPS@/include                  # own GDAL/PROJ/libspatialite (dev/deps), ahead of Homebrew's
-        @CURL@/include                  # curl on openssl@3 (fetch-curl.sh), not the SDK's
+        @CURL@/include                  # curl on dev/deps' OpenSSL 3 (fetch-curl.sh), not the SDK's
         /opt/homebrew/include
         ${SRC}/dev/g1/jni-tests
     )

@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 #
 # Build macTAK's own native libraries from the pinned tarballs in
-# dev/deps/deps.lock into dev/deps/dist (bin, include, lib, share): gettext
-# (libintl), pcre2, glib, mdbtools (libmdb), minizip, uriparser, freexl,
-# libKML, assimp, zstd, liblzma (xz), libjpeg-turbo, libwebp, libtiff,
-# OpenJPEG, PROJ, GDAL and libspatialite. Issue #386 moves the rest of the
-# app's libraries off Homebrew the same way.
+# dev/deps/deps.lock into dev/deps/dist (bin, include, lib, share): OpenSSL 3,
+# libxml2, abseil, protobuf (with protoc) and nlohmann-json's header, then
+# gettext (libintl), pcre2, glib, mdbtools (libmdb), minizip, uriparser,
+# freexl, libKML, assimp, zstd, liblzma (xz), libjpeg-turbo, libwebp,
+# libtiff, OpenJPEG, PROJ, GDAL and libspatialite (issue #386).
 #
 # Why not Homebrew's bottles: Homebrew's GDAL links OpenSSL 4 directly and
 # through libpq, thrift and its curl, and pulls in ~85 packages (PDF, NetCDF,
-# HDF5, Arrow, PostgreSQL, ...) for formats macTAK refuses to open. This build
-# has no curl and no TLS at all, and only the drivers macTAK allows
-# (dev/g1/jni-extra/mactak_gdal.cpp's allowlist), so the process keeps one TLS
-# stack, OpenSSL 3, and a GDAL bump is a deliberate edit to deps.lock.
+# HDF5, Arrow, PostgreSQL, ...) for formats macTAK refuses to open. Here,
+# GDAL and the other libraries have no curl and no TLS, and only the drivers
+# macTAK allows (dev/g1/jni-extra/mactak_gdal.cpp's allowlist): the OpenSSL 3
+# built here is the process's one TLS stack, linked only by commo, its static
+# curl and ngtcp2, and a GDAL bump is a deliberate edit to deps.lock.
 #
 # None of the runtime libraries come from Homebrew any more: sqlite, geos,
-# librttopo, glib, mdbtools, gettext and pcre2 are built here too. Homebrew
-# provides only the build tools cmake, ninja, meson and pkgconf.
+# librttopo, glib, mdbtools, gettext, pcre2, openssl, libxml2, abseil,
+# protobuf and nlohmann-json are built here too. Homebrew provides only the
+# build tools cmake, ninja, meson and pkgconf.
 # GDAL builds its own internal libtiff, libgeotiff, libjpeg, libpng, giflib
 # and json-c, with renamed symbols: Homebrew's libgeotiff links Homebrew's
 # PROJ, which would put two PROJs in the process.
@@ -56,7 +58,9 @@ python3 -I "$HERE/brew-pins.py" "${BREW_NEEDS[@]}" || die "Homebrew drifted from
 
 # the pins, the scripts and the Homebrew versions the result links (a moved
 # Homebrew pin rebuilds against the new library, as CI's cache key does)
-stamp() { cat "$LOCK" "${BASH_SOURCE[0]}" "$HERE/lib.sh" "$HERE"/recipes/*.sh "$HERE/../../Brewfile.lock.json" | shasum -a 256 | cut -d' ' -f1; }
+# The SDK version is in the stamp: a dist built on a newer SDK can call
+# APIs an older macOS lacks (glib's pipe2 from the 27 SDK on macOS 26).
+stamp() { { cat "$LOCK" "${BASH_SOURCE[0]}" "$HERE/lib.sh" "$HERE"/recipes/*.sh "$HERE/../../Brewfile.lock.json"; xcrun --show-sdk-version; } | shasum -a 256 | cut -d' ' -f1; }
 if [[ "${1:-}" != "--force" && -f "$DIST/BUILD-STAMP" && "$(cat "$DIST/BUILD-STAMP")" == "$(stamp)" ]]; then
   log "dist is current ($DIST); --force rebuilds"
   exit 0
@@ -67,29 +71,47 @@ for f in "${BREW_NEEDS[@]}"; do
 done
 
 # a clean build every time: Ninja would reuse objects from the last pin
-rm -rf "$DIST" "$WORK/glib-build" "$WORK/sqlite" "$WORK/geos" "$WORK/librttopo" \
+rm -rf "$DIST" "$WORK/libxml2" "$WORK/abseil" "$WORK/protobuf" "$WORK/glib-build" "$WORK/sqlite" "$WORK/geos" "$WORK/librttopo" \
   "$WORK/proj" "$WORK/gdal" "$WORK/minizip" "$WORK/uriparser" "$WORK/libkml" "$WORK/assimp" \
   "$WORK/zstd" "$WORK/xz" "$WORK/libjpeg-turbo" "$WORK/libwebp" "$WORK/libtiff" "$WORK/openjpeg"
 mkdir -p "$WORK" "$DIST"
 
 # the libraries to build, in dependency order
-RECIPES=(gettext pcre2 glib mdbtools minizip uriparser freexl boost-headers libkml assimp zstd xz libjpeg-turbo libwebp libtiff openjpeg sqlite geos librttopo proj gdal libspatialite)
+RECIPES=(openssl libxml2 abseil protobuf nlohmann-json gettext pcre2 glib mdbtools minizip uriparser freexl boost-headers libkml assimp zstd xz libjpeg-turbo libwebp libtiff openjpeg sqlite geos librttopo proj gdal libspatialite)
 for r in "${RECIPES[@]}"; do "build_${r//-/_}"; done
 
 # --- checks -----------------------------------------------------------------
 log "checking install names and links"
 bad=0
-for lib in "$DIST"/lib/*.dylib; do
+# nothing may link a Homebrew copy of a library dist builds itself or curl;
+# libssl and libcrypto are checked separately below, only OpenSSL's own files
+# may link them
+forbidden='opt/(gettext|glib|pcre2|mdbtools|sqlite|geos|librttopo|zstd|xz|jpeg-turbo|webp|libtiff|openjpeg|proj|gdal|libspatialite|curl|openssl|gnutls|libpq|libxml2|abseil|protobuf|nlohmann-json)/|libcurl'
+tls='@rpath/lib(ssl|crypto)'
+for lib in "$DIST"/lib/*.dylib "$DIST"/lib/ossl-modules/*.dylib; do
   [[ -L "$lib" ]] && continue
-  id="$(otool -D "$lib" | awk 'NR == 2')"
-  [[ "$id" == @rpath/* ]] || { echo "  $lib: install name $id, want @rpath/..." >&2; bad=1; }
-  # nothing may link a Homebrew copy of a library dist builds itself, curl or a
-  # TLS library
+  # OpenSSL's provider modules are loadable bundles: no install name
+  if [[ "$lib" != "$DIST"/lib/ossl-modules/* ]]; then
+    id="$(otool -D "$lib" | awk 'NR == 2')"
+    [[ "$id" == @rpath/* ]] || { echo "  $lib: install name $id, want @rpath/..." >&2; bad=1; }
+  fi
   links="$(otool -L "$lib" | tail -n +2)"
-  if grep -E 'opt/(gettext|glib|pcre2|mdbtools|sqlite|geos|librttopo|zstd|xz|jpeg-turbo|webp|libtiff|openjpeg|proj|gdal|libspatialite|curl|openssl|gnutls|libpq)/|libcurl|libssl|libcrypto' <<<"$links" >/dev/null; then
+  if grep -E "$forbidden" <<<"$links" >/dev/null; then
     echo "  $lib links a forbidden library:" >&2
-    grep -E 'opt/(gettext|glib|pcre2|mdbtools|sqlite|geos|librttopo|zstd|xz|jpeg-turbo|webp|libtiff|openjpeg|proj|gdal|libspatialite|curl|openssl|gnutls|libpq)/|libcurl|libssl|libcrypto' <<<"$links" >&2
+    grep -E "$forbidden" <<<"$links" >&2
     bad=1
+  fi
+  # only libssl and libcrypto (and legacy.dylib, which needs libcrypto) may
+  # link a TLS library; GDAL and the rest must stay TLS-free
+  if grep -E "$tls" <<<"$links" >/dev/null; then
+    case "$(basename "$lib")" in
+      libssl.*|libcrypto.*|legacy.dylib) ;;
+      *)
+        echo "  $lib links a forbidden library:" >&2
+        grep -E "$tls" <<<"$links" >&2
+        bad=1
+        ;;
+    esac
   fi
 done
 (( bad == 0 )) || die "dist failed its link checks"

@@ -1,16 +1,12 @@
 {
   "entries": {
-    "abseil": "20260817.0",
     "cmake": "4.5.1",
     "gdal": "3.13.4",
     "googletest": "1.18.0",
-    "libxml2": "2.15.4",
     "meson": "1.12.1_1",
     "ninja": "1.13.2",
-    "nlohmann-json": "3.12.0",
     "openssl@3": "3.5.10",
     "pkgconf": "3.0.11",
-    "protobuf": "37.0",
     "swig": "4.5.1"
   }
 }
