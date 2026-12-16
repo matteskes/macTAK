@@ -4023,9 +4023,12 @@ its own such prompt in the VM, left unanswered.
 - **VMPal Tools reconnects once after the first sign-in from the
   snapshot**, which dropped a 241 MB copy. The check now waits for three
   answers in a row and retries a copy once.
-- **The engine's own content gate passes on a black frame.** With a
-  basemap attached, its first-frame check logged "content pixels=0 …
-  PASS". This check reads the screen instead. To file.
+- **The app's log says PASS on a blank first frame.** With a basemap
+  attached, the engine logged "content pixels=0 … PASS": the app turns
+  the content gate off (`LaunchConfig.mapConfig`), but the verdict line
+  stays. This check reads the screen instead; #403 tracks the log line.
+- **OpenTAKServer's preflight failed once** with "certificate is not yet
+  valid" right after its test enrolment; three reruns passed (#404).
 
 **The first full run** (the #400 bundle with this fix and the San
 Francisco data, Temurin 21.0.13.1+2):
