@@ -26,7 +26,11 @@ struct JDKMissingView: View {
             }
         }
         .padding(20)
-        .frame(maxWidth: 440)
+        // A fixed width, not maxWidth: the split view sizes its detail at
+        // width 0 too, where the wrapped text above (fixedSize vertically)
+        // asked for ~1800 pt and the window grew past the screen, pushing
+        // this panel off it (#386 PR g, seen on a 1440x900 display).
+        .frame(width: 440)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 }
