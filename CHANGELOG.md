@@ -360,6 +360,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - **Homebrew allowlist:** empty. Homebrew still provides the build
     tools, and openssl@3's command-line tool for the TLS tests'
     throwaway certificates.
+  - **CI's `dev/deps` cache is keyed on the SDK version**, and so is
+    `build-deps.sh`'s stamp: a macOS 26 job had restored a glib built on
+    the macOS 27 SDK, which calls `pipe2`, missing on macOS 26.
   - **gettext's download** comes from GNU's main server: the mirror
     redirector sent it to a mirror with a broken certificate.
 - `AppDelegate.init`, the app's wiring, is split into named steps (audit

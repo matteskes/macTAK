@@ -3849,6 +3849,16 @@ updated load commands do not fit": the rpath now goes on its link line,
 with `-headerpad_max_install_names` for the install-name edits that
 follow and the bundle's rpath rewrite.
 
+**The dev/deps cache is per SDK.** Every macOS job shared one cache
+key, whatever its runner. On #398's rerun the native-engine job
+(macos-26) restored a dist an xcode-27 job had saved, and its canary
+failed loading libtakengine: glib, built against the 27 SDK, calls
+`pipe2`, which macOS 26's libSystem lacks ("Symbol not found: _pipe2").
+The cache key and `build-deps.sh`'s BUILD-STAMP now include
+`xcrun --show-sdk-version`, so a dist is reused only on the SDK it was
+built with. (This was already possible on main since PR d; it showed
+up here.)
+
 **gettext's download** moved from `ftpmirror.gnu.org`, whose redirect
 sent the first build to a mirror with a mismatched certificate (curl 60,
 which lib.sh's `fetch` then reported as a sha256 mismatch), to

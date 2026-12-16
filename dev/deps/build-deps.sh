@@ -58,7 +58,9 @@ python3 -I "$HERE/brew-pins.py" "${BREW_NEEDS[@]}" || die "Homebrew drifted from
 
 # the pins, the scripts and the Homebrew versions the result links (a moved
 # Homebrew pin rebuilds against the new library, as CI's cache key does)
-stamp() { cat "$LOCK" "${BASH_SOURCE[0]}" "$HERE/lib.sh" "$HERE"/recipes/*.sh "$HERE/../../Brewfile.lock.json" | shasum -a 256 | cut -d' ' -f1; }
+# The SDK version is in the stamp: a dist built on a newer SDK can call
+# APIs an older macOS lacks (glib's pipe2 from the 27 SDK on macOS 26).
+stamp() { { cat "$LOCK" "${BASH_SOURCE[0]}" "$HERE/lib.sh" "$HERE"/recipes/*.sh "$HERE/../../Brewfile.lock.json"; xcrun --show-sdk-version; } | shasum -a 256 | cut -d' ' -f1; }
 if [[ "${1:-}" != "--force" && -f "$DIST/BUILD-STAMP" && "$(cat "$DIST/BUILD-STAMP")" == "$(stamp)" ]]; then
   log "dist is current ($DIST); --force rebuilds"
   exit 0
