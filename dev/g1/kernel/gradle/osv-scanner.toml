@@ -1,0 +1,249 @@
+# OSV waivers for the Maven jars pinned in verification-metadata.xml
+# (issue #386 PR f). osv-scanner reads this file for the pin file next to
+# it; supply-chain.yml's OSV gate fails on any advisory not listed here, and
+# on a listed one from its ignoreUntil date on, until the waiver is renewed
+# (a new date, with a new reason, reviewed in its PR) or the jar moves to a
+# fixed release.
+#
+# Shipped jars stay at ATAK 5.5's pins for parity; moving them is
+# issue #399. Build- and test-only jars (Gradle plugins, the kernel tests)
+# never reach the app.
+
+# --- shipped in the app (Resources/engine/java)
+
+[[IgnoredVulns]]
+id = "GHSA-3vqj-43w4-2q58"
+ignoreUntil = 2027-06-16
+reason = "json 20220924: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-4cx2-fc23-5wg6"
+ignoreUntil = 2027-06-16
+reason = "bcpkix-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-4jq9-2xhw-jpx7"
+ignoreUntil = 2027-06-16
+reason = "json 20220924: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-574f-3g2m-x479"
+ignoreUntil = 2027-06-16
+reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-599f-7c49-w659"
+ignoreUntil = 2027-06-16
+reason = "commons-text 1.9: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-5mg8-w23w-74h3"
+ignoreUntil = 2027-06-16
+reason = "guava 30.0-jre: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-7g45-4rm6-3mm3"
+ignoreUntil = 2027-06-16
+reason = "guava 30.0-jre: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-9pwp-9qqc-pr26"
+ignoreUntil = 2027-06-16
+reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-c3fc-8qff-9hwx"
+ignoreUntil = 2027-06-16
+reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-ghc9-756g-vrcv"
+ignoreUntil = 2027-06-16
+reason = "json 20220924: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-j288-q9x7-2f5v"
+ignoreUntil = 2027-06-16
+reason = "commons-lang3 3.11: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-p93r-85wp-75v3"
+ignoreUntil = 2027-06-16
+reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-qp49-qgx5-5m26"
+ignoreUntil = 2027-06-16
+reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-w33c-445m-f8w7"
+ignoreUntil = 2027-06-16
+reason = "okio-jvm 3.2.0: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-wg6q-6289-32hp"
+ignoreUntil = 2027-06-16
+reason = "bcpkix-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
+id = "GHSA-xxph-c9ww-hj94"
+ignoreUntil = 2027-06-16
+reason = "guava 30.0-jre: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+# --- build and test only
+
+[[IgnoredVulns]]
+id = "GHSA-22wj-vf5f-wrvj"
+ignoreUntil = 2027-06-16
+reason = "h2 1.4.199: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-269g-pwp5-87pp"
+ignoreUntil = 2027-06-16
+reason = "junit 4.12: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-3wrr-7qpf-2prh"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-4265-ccf5-phj5"
+ignoreUntil = 2027-06-16
+reason = "commons-compress 1.21: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-45hx-wfhj-473x"
+ignoreUntil = 2027-06-16
+reason = "h2 1.4.199: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-4g9r-vxhx-9pgx"
+ignoreUntil = 2027-06-16
+reason = "commons-compress 1.21: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-4jrv-ppp4-jm57"
+ignoreUntil = 2027-06-16
+reason = "gson 2.3.1, gson 2.8.5: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-57j2-w4cx-62h2"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-5gvw-p9qm-jgwh"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-5jmj-h7xm-6q6v"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-65r4-943x-97jj"
+ignoreUntil = 2027-06-16
+reason = "jsoup 1.14.3: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-78wr-2p64-hpwj"
+ignoreUntil = 2027-06-16
+reason = "commons-io 2.11.0: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-7hhh-6rmp-j9qf"
+ignoreUntil = 2027-06-16
+reason = "jackson-core 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-7rpj-hg47-cx62"
+ignoreUntil = 2027-06-16
+reason = "h2 1.4.199: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-cxp5-3px4-pw24"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-gp7f-rwcx-9369"
+ignoreUntil = 2027-06-16
+reason = "jsoup 1.14.3: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-gx83-3vf8-gh7j"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-h376-j262-vhq6"
+ignoreUntil = 2027-06-16
+reason = "h2 1.4.199: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-h46c-h94j-95f3"
+ignoreUntil = 2027-06-16
+reason = "jackson-core 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-hgj6-7826-r7m5"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-j3rv-43j4-c7qm"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-jjjh-jjxp-wpff"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-pmhh-3w7g-xqp8"
+ignoreUntil = 2027-06-16
+reason = "jsoup 1.14.3: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-r7wm-3cxj-wff9"
+ignoreUntil = 2027-06-16
+reason = "jackson-core 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-rgv9-q543-rqg4"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-rmj7-2vxq-3g9f"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-rqfh-9r24-8c9r"
+ignoreUntil = 2027-06-16
+reason = "assertj-core 3.6.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-vvgp-rfg2-7rr6"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-wjgm-6hv5-3cvf"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-wv8q-qhhj-9h54"
+ignoreUntil = 2027-06-16
+reason = "jackson-databind 2.13.1: build/test classpath only, not shipped"
+
+[[IgnoredVulns]]
+id = "GHSA-wxr5-93ph-8wr9"
+ignoreUntil = 2027-06-16
+reason = "commons-beanutils 1.9.4: build/test classpath only, not shipped"

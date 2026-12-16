@@ -1,5 +1,0 @@
-# The Homebrew packages the app bundle may still ship: none since part e of
-# issue #386, which moved OpenSSL, libxml2, protobuf and abseil to dev/deps
-# builds from upstream source. The last PR of #386 deletes this file.
-# Checked by dev/deps/check-provenance.py against a staged
-# RUNTIME-MANIFEST.txt.

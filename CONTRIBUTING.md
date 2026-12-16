@@ -40,15 +40,14 @@ make hooks                       # install the pre-commit gate (core.hooksPath .
   (`dev/deps/brew-pins.py`) and stops when one differs; see "Moving a
   Homebrew pin" below.
 
-- **GDAL, PROJ, libspatialite, minizip, uriparser, freexl, libKML and
-  assimp are not Homebrew's.** `dev/g1/build-native.sh` builds them first
-  from the upstream tarballs pinned in `dev/deps/deps.lock` (`make deps`),
-  without curl or OpenSSL 4 and with only the GDAL drivers macTAK allows.
-  Issue #386 moves the rest of the shipped libraries the same way; until
-  then `dev/deps/homebrew-allowlist.txt` names the Homebrew packages a
-  bundle may still ship. Homebrew's `gdal` stays installed for the test
-  controls and fixture scripts (`ogrinfo`, `gdal_translate`). See
-  `dev/deps/README.md`.
+- **No library the app ships comes from Homebrew** (issue #386).
+  `dev/g1/build-native.sh` builds them first from the upstream source
+  pinned in `dev/deps/deps.lock` (`make deps`): GDAL, PROJ, OpenSSL,
+  protobuf and the rest, with only the GDAL drivers macTAK allows, and a
+  bundle that ships a Homebrew library fails
+  (`dev/deps/check-provenance.py`). Homebrew supplies build and test tools
+  only; its `gdal` stays installed for the test controls and fixture
+  scripts (`ogrinfo`, `gdal_translate`). See `dev/deps/README.md`.
 - **JDK 21 (arm64)** for all JVM work: every JVM macTAK starts (canaries,
   `atak-headless`, the render harness, `jni-tests`, the shell's in-process
   `JNI_CreateJavaVM`), the `javac` for macTAK's own Java (`--release 21`)
@@ -235,8 +234,8 @@ every job alike, until its pin moves. When Homebrew ships a new version:
 A new build or test tool goes into the `Brewfile` and every workflow's
 `brew install` line that needs it, then `--write`. A library the app ships
 does not: it gets a recipe in `dev/deps/recipes/` and a line in
-`dev/deps/deps.lock` (`dev/deps/README.md`), and a bundle that ships a
-Homebrew package off `dev/deps/homebrew-allowlist.txt` fails (#386).
+`dev/deps/deps.lock` (`dev/deps/README.md`), and a bundle that ships any
+Homebrew library fails (#386).
 
 curl and ngtcp2 are built from source, static inside commo, and pinned by
 `VERSION` and `SHA256` in `dev/g1/fetch-curl.sh` and

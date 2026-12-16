@@ -11,7 +11,7 @@
 #     private Maven repo, so ~/.m2 is neither read nor written
 #   → dev/g1/kernel-dist/: takkernel-engine-8.30.5.jar and its resolved
 #     runtime classpath (runtime-classpath.gradle): port, annotation,
-#     android-port, slf4j, bouncycastle, JOGL, ... (classpath.sh orders it)
+#     android-port, slf4j, bouncycastle, JOGL (no natives), ... (classpath.sh orders it)
 #   → dev/g1/jni-include/*.h (committed: the native build then needs no
 #     JDK; CI rebuilds them and fails on a diff)
 #
@@ -36,6 +36,10 @@ WORK="$KERNEL_DIR/build"
 M2="$WORK/m2"
 HEADERS="$G1/jni-include"
 ANDROID_PORT_VERSION="3.1.0-g55"
+# takkernel's wrapper (gradle-8.13-all.zip); sha256 from
+# https://services.gradle.org/distributions/gradle-8.13-all.zip.sha256
+GRADLE_VERSION="8.13"
+GRADLE_SHA256="fba8464465835e74f7270bbf43d6d8a8d7709ab0a43ce1aa3323f73e9aa0c612"
 
 log() { printf '\n[g1-kernel] %s\n' "$*"; }
 die() { printf '\n[g1-kernel] FATAL: %s\n' "$*" >&2; exit 2; }
@@ -56,6 +60,17 @@ rsync -a --exclude .git --exclude build --exclude .gradle "$ROOT/src/takkernel" 
 log "applying gradle-public-source-build.patch (--fuzz=0)"
 patch --forward --silent --no-backup-if-mismatch --fuzz=0 -p1 -d "$WORK" \
   < "$KERNEL_DIR/gradle-public-source-build.patch" || die "gradle patch failed"
+
+# Every Maven jar and pom Gradle fetches, for this build and for every later
+# gradlew run on this copy (test-kernel.sh, dev/g3/test's oracles), must
+# match the sha256 pinned in verification-metadata.xml; android-port is
+# trusted by name, since it is built from source below (issue #386). The
+# wrapper checks its Gradle download against Gradle's published sha256.
+log "pinning Maven artifacts (verification-metadata.xml) and the Gradle $GRADLE_VERSION download"
+cp "$KERNEL_DIR/gradle/verification-metadata.xml" "$WORK/takkernel/gradle/verification-metadata.xml"
+printf 'distributionSha256Sum=%s\n' "$GRADLE_SHA256" >> "$WORK/takkernel/gradle/wrapper/gradle-wrapper.properties"
+grep -q "gradle-$GRADLE_VERSION-all.zip" "$WORK/takkernel/gradle/wrapper/gradle-wrapper.properties" \
+  || die "takkernel's wrapper no longer uses Gradle $GRADLE_VERSION: update GRADLE_VERSION and GRADLE_SHA256"
 
 log "android-port $ANDROID_PORT_VERSION → private Maven repo"
 JAVAC="$JDK/bin/javac" python3 "$KERNEL_DIR/android-port/build-android-port.py" \

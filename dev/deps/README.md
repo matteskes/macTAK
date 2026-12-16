@@ -6,9 +6,8 @@ abseil, protobuf (and its protoc), nlohmann-json's header, gettext's
 libintl, PCRE2, glib, MDB Tools' libmdb, minizip, uriparser,
 freexl, libKML (with Boost's headers), assimp, zstd, liblzma (xz),
 libjpeg-turbo, libwebp, libtiff, OpenJPEG, sqlite, GEOS, librttopo, PROJ,
-GDAL and libspatialite. Since part e of issue #386 the app ships no
-Homebrew library; `homebrew-allowlist.txt` is empty until #386's last PR
-deletes it. `dev/g1/build-native.sh` and `dev/g1/build-commo.sh` run it
+GDAL and libspatialite. Since issue #386 the app ships no Homebrew
+library. `dev/g1/build-native.sh` and `dev/g1/build-commo.sh` run it
 first, and the engine, the JNI glue, commo (with its static curl and
 ngtcp2) and GDAL's Java bindings (`dev/g2/fetch-gdal-java.sh`) link the
 result. It's a no-op when
@@ -106,8 +105,8 @@ tarball against it (§G1.42).
 `app/bundle.sh` and `check-runtime.sh` add:
 
 - **`check-provenance.py`:** every staged library comes from `dist`,
-  `dev/g1/native-dist` or `dev/g2/gdal-java-dist`, or is a Homebrew package
-  on `homebrew-allowlist.txt`; ANGLE is built from source
+  `dev/g1/native-dist` or `dev/g2/gdal-java-dist`, never from Homebrew;
+  ANGLE is built from source
   (`make angle-from-source`), not copied from an Electron app
   (`test-check-provenance.sh`).
 - **`check-bundle.py`:** besides its load checks, warns on any Mach-O file,

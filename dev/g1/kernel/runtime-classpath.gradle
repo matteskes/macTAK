@@ -8,6 +8,11 @@
 // mil-sym-renderer (2525C, the one 5.5's CoT markers use) and mil-sym-java
 // (2525D/E), with their dependencies. The app calls them from its own
 // classes; it ships no :shared (dev/g3/NOTES.md §G3.7).
+//
+// It leaves out JOGL's and gluegen's natives jars (every platform's): macTAK
+// renders through its own GLES shim on ANGLE, so nothing loads them; the
+// JOGL class jars stay, since engine and port classes name JOGL types
+// (issue #386).
 allprojects {
     afterEvaluate { project ->
         if (project.path == ':engine' && project.hasProperty('macTakRuntimeDir')) {
@@ -15,7 +20,9 @@ allprojects {
                 project.dependencies.create("io.github.missioncommand:mil-sym-renderer:${project.milSymRendererJava}"),
                 project.dependencies.create("io.github.missioncommand:mil-sym-java:${project.milSymJava}"))
             project.tasks.register('macTakRuntimeJars', Copy) {
-                from project.configurations.runtimeClasspath
+                from(project.configurations.runtimeClasspath) {
+                    exclude '*-natives-*.jar'
+                }
                 from milSym
                 into project.property('macTakRuntimeDir')
             }

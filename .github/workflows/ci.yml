@@ -444,7 +444,7 @@ jobs:
         if: needs.changes.outputs.changed == 'true'
         run: bash dev/deps/test-check-closure.sh
 
-      - name: Provenance guard canary (off-allowlist Homebrew, Electron ANGLE fail, issue 386)
+      - name: Provenance guard canary (any Homebrew library, Electron ANGLE fail, issue 386)
         if: needs.changes.outputs.changed == 'true'
         run: bash dev/deps/test-check-provenance.sh
 

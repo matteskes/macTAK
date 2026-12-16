@@ -5678,12 +5678,12 @@ necessary.  Here is a sample; alter the names:
 That's all there is to it!
 ```
 
-## GlueGen RT (+ platform natives) — 2.5.0
+## GlueGen RT — 2.5.0
 
 - SPDX / terms: BSD-3-Clause
 - Origin: https://jogamp.org/gluegen/www/
 - Shipped as: Resources/engine/java/gluegen-rt-*.jar
-- Note: JNI glue generator runtime; natives for all platforms ship with it
+- Note: JNI glue generator runtime; its natives jars do not ship (nothing loads them)
 
 ```text
 GlueGen and JOGL are distributed by the JogAmp project under the BSD
@@ -6281,12 +6281,12 @@ POSSIBILITY OF SUCH DAMAGE.
    END OF TERMS AND CONDITIONS
 ```
 
-## JOGL (+ platform natives) — 2.5.0
+## JOGL — 2.5.0
 
 - SPDX / terms: BSD-3-Clause
 - Origin: https://jogamp.org/jogl/www/
 - Shipped as: Resources/engine/java/jogl-all-*.jar
-- Note: OpenGL binding (engine renderer)
+- Note: OpenGL binding: engine and port classes name its types; its natives jars do not ship (macTAK renders through its GLES shim on ANGLE)
 
 ```text
 GlueGen and JOGL are distributed by the JogAmp project under the BSD
