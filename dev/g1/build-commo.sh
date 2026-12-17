@@ -85,7 +85,7 @@ JDK="$(mactak_jdk_home 21 || true)"
 # dev/deps' pinned-source dist (OpenSSL 3, libxml2, protobuf + protoc,
 # nlohmann-json) — skipped when dist is already current (#386)
 bash "$DEV/deps/build-deps.sh"
-for f in bin/protoc lib/libssl.dylib lib/libxml2.dylib lib/libprotobuf-lite.dylib; do
+for f in bin/protoc lib/libssl.dylib lib/libxml2.dylib lib/libprotobuf-lite.a; do
   [[ -e "$DEPS/$f" ]] \
     || die "missing $DEPS/$f — run dev/deps/build-deps.sh"
 done
@@ -134,7 +134,10 @@ ln -sf  "$DEPS/lib/libxml2.dylib"                       "$WORK/shim/lib/"
 ln -sf  "$DEPS/lib/libssl.dylib"                        "$WORK/shim/lib/"
 ln -sf  "$DEPS/lib/libcrypto.dylib"                     "$WORK/shim/lib/"
 ln -sf  "$MHD/lib/libmicrohttpd.a"                     "$WORK/shim/lib/"
-ln -sf  "$DEPS/lib/libprotobuf-lite.dylib"              "$WORK/shim/lib/"
+# protobuf-lite is static (#401): it, abseil and utf8_range link into
+# libcommoncommo only. The JNI library's link names it too, but resolves no
+# symbol from it, so no second copy lands there (checked below).
+ln -sf  "$DEPS/lib/libprotobuf-lite.a"                  "$WORK/shim/lib/"
 # ngtcp2's static archives land in the shim's lib dir, the one dir the link
 # line searches, so nothing outside dev/deps/dist ends up linked
 ln -sfn "$NGTCP2/include/ngtcp2" "$WORK/shim/include/ngtcp2"
@@ -172,15 +175,16 @@ log "building libcommoncommo (core/impl, -j$JOBS)"
 # Command-line CXXFLAGS replaces the Makefile's -Werror chain wholesale;
 # everything the Makefile would have added is restated here (shim paths
 # stand in for takthirdparty). curl/absl/utf8 are linked explicitly because
-# the 2016 link line never lists them. -dead_strip_dylibs drops every -l
-# library that resolved no symbol, so the full absl sweep only ships the
-# abseil libraries commo actually calls (owner decision, #386).
+# the 2016 link line never lists them. abseil is a set of static archives
+# (#401): naming them all costs nothing, as ld64 takes from an archive only
+# the members that resolve a symbol, and finds them in any order.
+# -dead_strip_dylibs still drops any dylib that resolved no symbol.
 ABSL_LIBS=""
-for f in "$DEPS/lib"/libabsl_*.dylib; do
+for f in "$DEPS/lib"/libabsl_*.a; do
   [[ -e "$f" ]] || continue
-  base="${f##*/}"        # libabsl_x.dylib
-  base="${base#lib}"     # absl_x.dylib
-  base="${base%.dylib}"  # absl_x
+  base="${f##*/}"        # libabsl_x.a
+  base="${base#lib}"     # absl_x.a
+  base="${base%.a}"      # absl_x
   ABSL_LIBS+=" -l$base"
 done
 CORE_CXXFLAGS="-g -O2 -fPIC -std=c++17 -Wall -fstack-protector-all \
@@ -227,8 +231,8 @@ JNI_CXXFLAGS="-g -O2 -fPIC -std=c++17 -Wall -Wno-unused \
  -Wno-deprecated-declarations"
 # javaversion=usejavacheaders: the Makefile otherwise asks ant, and without
 # ant (or with a JDK that has no javah) its javah branch fails; this branch
-# takes the javac -h headers seeded above. dist's OpenSSL, libxml2 and
-# protobuf-lite carry @rpath install names, so the link adds an rpath to
+# takes the javac -h headers seeded above. dist's OpenSSL and libxml2
+# carry @rpath install names, so the link adds an rpath to
 # dist (the app bundle replaces it, dev/deps/stage-runtime.py, #152), with
 # header room for the install-name edits below: install_name_tool can't
 # add a load command to an unpadded dylib.
@@ -306,6 +310,23 @@ grep -q '_ngtcp2_crypto_ossl_configure_client_session' <<<"$exports" \
   || die "libcommoncommo.dylib does not carry ngtcp2's ossl backend"
 grep -q '_curl_easy_init' <<<"$exports" \
   || die "libcommoncommo.dylib does not carry curl (fetch-curl.sh)"
+# #401: protobuf-lite, abseil and utf8_range are static inside
+# libcommoncommo, once. Neither dylib may load them shared, and the JNI
+# library must carry no copy of its own: two copies of abseil's
+# process-wide state in one process is unsafe.
+for lib in libcommoncommo libcommoncommojni; do
+  if grep -Eq 'libabsl_|libprotobuf|libutf8_' <<<"$(otool -L "$OUT/$lib.dylib")"; then
+    die "$lib.dylib loads a shared protobuf, abseil or utf8_range (#401)"
+  fi
+done
+grep -q 'google8protobuf' <<<"$exports" \
+  || die "libcommoncommo.dylib does not carry protobuf-lite (#401)"
+grep -q 'absl' <<<"$exports" \
+  || die "libcommoncommo.dylib does not carry abseil (#401)"
+jni_defs="$(nm -U "$OUT/libcommoncommojni.dylib")"
+if grep -Eq 'google8protobuf|absl' <<<"$jni_defs"; then
+  die "libcommoncommojni.dylib carries its own protobuf or abseil code (#401)"
+fi
 grep -q '_Curl_ossl_ctx_init' <<<"$(nm "$OUT/libcommoncommo.dylib")" \
   || die "libcommoncommo.dylib's curl has no OpenSSL backend"
 
