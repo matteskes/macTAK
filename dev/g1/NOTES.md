@@ -4042,3 +4042,51 @@ Francisco data, Temurin 21.0.13.1+2):
 - the Mac's copy removed its 2 enrolled items.
 
 PASS.
+
+## G1.47 — abseil and protobuf-lite static, inside commo (2026-12-16, branch `deps/abseil-static`, issue #401)
+
+**Why.** The bundle shipped 79 abseil dylibs plus
+`libprotobuf-lite.37.0.0.dylib` and `libutf8_validity.37.0.0.dylib`,
+because libprotobuf-lite links 79 abseil libraries and, with shared
+libraries, that link is the floor (G1.44). 81 dylibs the app does not
+choose, only inherits.
+
+**Where abseil goes.** The issue named two options: abseil static into
+libprotobuf-lite, with commo's direct abseil calls resolved through it;
+or protobuf-lite and abseil both static into `libcommoncommo.dylib`.
+The second was chosen. Abseil keeps process-wide state (logging,
+synchronisation), so two copies of it in one process are unsafe, and
+commo is the only user: it calls abseil's logging directly, from
+protobuf's inline CHECKs, and uses protobuf-lite. Its JNI library
+(`libcommoncommojni.dylib`) names `-lprotobuf-lite` on its link line but
+resolves no symbol from it, so it gets no copy. The second option also
+keeps abseil from being exported by a shared protobuf and drops three
+kinds of dylib from the bundle. Upstream protobuf's CMake forces abseil
+shared when protobuf is shared, "to avoid ODR violations", so protobuf
+is static too.
+
+**The canary.** `dev/g1/build-commo.sh` links the abseil `.a` archives
+instead of the dylibs, and `libprotobuf-lite.a` into the shim. It then
+fails the build if either commo dylib loads a shared protobuf, abseil or
+utf8_range, if libcommoncommo lacks protobuf or abseil symbols, or if the
+JNI library defines any protobuf or abseil symbol of its own.
+
+**Results.**
+
+Built from scratch in the worktree (`dev/deps/dist` too), ANGLE engine:
+
+- `libcommoncommo.dylib` loads only OpenSSL, libxml2 and macOS
+  libraries; it grows from 2.5 MB to 3.9 MB with protobuf-lite and
+  abseil inside. The new canary passes.
+- `Contents/Frameworks`: 36 files, down from 117; the app is 226 MB, down
+  from 231 MB.
+- `test-app-bundle`: 36 libraries, all macTAK's own builds; 37 Mach-O
+  files load only what the bundle carries and macOS provides; the
+  licence check passes (60 components, 36 manifest libraries).
+- commo: `test-jni`, `test-tls`, `test-tls-floor`, `test-quic`,
+  `test-commo-https`, `test-mp-server` and the CoT round trip
+  (`run.sh 15` against `fake-cot-server.py`) pass.
+- `check-deps`, `check-runtime`, `test-render` pass; `make test-app` runs
+  542 tests, 0 failures, 1 skipped (Apple's geocoder, network only).
+
+PASS.

@@ -7,12 +7,12 @@ came from, and its license terms. It is generated from
 itself is guarded by `dev/deps/check-licenses.py`. Corresponding
 source: `SOURCE-OFFER.md` (GPL-3.0, section 6).
 
-## Abseil — 20260817.0
+## Abseil (static in commo) — 20260817.0
 
 - SPDX / terms: Apache-2.0
 - Origin: https://github.com/abseil/abseil-cpp/releases/download/20260817.0/abseil-cpp-20260817.0.tar.gz
-- Shipped as: Contents/Frameworks/libabsl_*.dylib (79)
-- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; protobuf's runtime; only the libraries commo uses ship (-dead_strip_dylibs)
+- Shipped as: static archives inside Contents/Frameworks/libcommoncommo.dylib
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; protobuf's runtime; static, so its one copy is commo's (#401)
 
 ```text
 
@@ -1434,7 +1434,7 @@ SOFTWARE.
 - SPDX / terms: GPL-3.0
 - Origin: https://github.com/TAK-Product-Center/atak-civ
 - Shipped as: Contents/Frameworks/libcommoncommo.dylib + libcommoncommojni.dylib
-- Note: statically links curl + ngtcp2 + libmicrohttpd (rows below)
+- Note: statically links curl + ngtcp2 + libmicrohttpd + protobuf-lite + abseil (rows above and below)
 
 ```text
                     GNU GENERAL PUBLIC LICENSE
@@ -9889,12 +9889,12 @@ Copyright information can be found in source files.
  DEALINGS IN THE SOFTWARE.
 ```
 
-## Protocol Buffers — 37.0
+## Protocol Buffers (static in commo) — 37.0
 
 - SPDX / terms: BSD-3-Clause
 - Origin: https://github.com/protocolbuffers/protobuf/releases/download/v37.0/protobuf-37.0.tar.gz
-- Shipped as: Contents/Frameworks/libprotobuf-lite.37.0.0.dylib + libutf8_range.37.0.0.dylib + libutf8_validity.37.0.0.dylib
-- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; commo's wire format; protoc generates commo's C++ and never ships
+- Shipped as: libprotobuf-lite + utf8_range static archives inside Contents/Frameworks/libcommoncommo.dylib
+- Note: built by dev/deps/build-deps.sh from the deps.lock-pinned tarball; commo's wire format; static, with abseil (#401); protoc generates commo's C++ and never ships
 
 ```text
 Copyright 2008 Google Inc.  All rights reserved.

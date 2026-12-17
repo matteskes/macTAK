@@ -403,6 +403,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `--check-comms-runtime` and `--check-symbols` pass;
   - the VM's copy and a copy on the dev Mac meet through OpenTAKServer,
     whose ports a relay container publishes on the VM-only network.
+- abseil and protobuf-lite are static, inside commo (#401): the bundle
+  ships no abseil or protobuf dylib: `Contents/Frameworks` drops from
+  117 files to 36. Abseil keeps process-wide state (logging,
+  synchronisation), so two copies of it in one process are unsafe, and
+  `libcommoncommo.dylib`, abseil's one user, is the only dylib that gets
+  one: it calls abseil's logging directly, from protobuf's inline
+  CHECKs, and uses protobuf-lite. The JNI library names
+  `-lprotobuf-lite` on its link line but resolves no symbol from it, so
+  it gets no copy. The two recipes build static, position-independent
+  archives and `dev/g1/build-commo.sh` links them into libcommoncommo
+  and checks the result: it fails if either commo dylib loads a shared
+  protobuf, abseil or utf8_range, if libcommoncommo lacks protobuf or
+  abseil symbols, or if the JNI library defines any protobuf or abseil
+  symbol of its own. The Abseil and Protocol Buffers rows in
+  `licenses/inventory.csv` and `THIRD-PARTY-NOTICES.md` now read
+  "static inside `libcommoncommo.dylib`", as curl and ngtcp2 already do;
+  their notices still ship.
 - `AppDelegate.init`, the app's wiring, is split into named steps (audit
   S1, #381): the stores and the file-import setup become static factories
   in `AppDelegateSetup.swift`, the Data Packages list a factory too, and

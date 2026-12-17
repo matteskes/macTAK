@@ -45,8 +45,8 @@ build (#151; CONTRIBUTING.md, "Moving a Homebrew pin").
 |---|---|---|
 | OpenSSL | libssl, libcrypto and the legacy provider (`ossl-modules/legacy.dylib`, for RC2 and 3DES in PKCS#12 files); config, provider and engine folders compiled in as a folder under `/var/empty`, which only root can write | the `openssl` tool, docs, tests, zlib, SSLv3 |
 | libxml2 | the legacy API, as Homebrew's, and macOS's iconv and zlib | Python, readline, ICU, modules, HTTP, the `xmllint` tools, tests, docs |
-| abseil | shared libraries, C++17; commo links with `-dead_strip_dylibs`, so only the ones it calls ship | tests and test helpers |
-| protobuf | libprotobuf-lite (commo's runtime) and protoc, which generates commo's C++ at build time and never ships | zlib, tests, conformance, examples |
+| abseil | static, position-independent archives, C++17; linked into `libcommoncommo.dylib` only, with protobuf-lite, so no abseil dylib ships and the process has one copy (#401) | tests and test helpers |
+| protobuf | libprotobuf-lite (commo's runtime), static inside `libcommoncommo.dylib` with utf8_range, and protoc, which generates commo's C++ at build time and never ships | zlib, tests, conformance, examples |
 | nlohmann-json | `json.hpp` and `json_fwd.hpp`, for the engine's tinygltf; nothing is built | everything else in the tarball |
 | gettext | libintl only, from `gettext-runtime/intl`, with NLS on (with it off, gettext installs no libintl) | every gettext tool, libasprintf, libtextstyle, Java and C# support, the C++ API |
 | PCRE2 | the 8-bit library with Unicode | JIT, the 16- and 32-bit libraries; `pcre2grep`, `pcre2test` and libpcre2-posix are built but not shipped |
