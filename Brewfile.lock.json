@@ -1,5 +1,6 @@
 {
   "entries": {
+    "autoconf": "2.73",
     "cmake": "4.5.1",
     "gdal": "3.13.4",
     "googletest": "1.18.0",
