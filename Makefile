@@ -1,4 +1,4 @@
-.PHONY: help hooks deps check-deps check-runtime test-app-bundle kernel-jars build build-angle angle angle-from-source check-angle-patches gdal-java test-gdal-projection gen-gles-shim check-gen-gles-shim check-transplants check-ots-profiles test test-kernel test-cot-golden test-coord-golden test-rab-golden test-symbol-golden test-jni test-roundtrip test-tls test-tls-floor test-gdal-network test-commo-https test-mp-server test-quic test-render test-render-resize build-window-host test-render-window smoke-window test-shell exit-run g3-exit-servers g3-exit app test-app test-app-comms lint docs-site clean
+.PHONY: help hooks deps check-deps check-runtime test-app-bundle kernel-jars build build-angle angle angle-from-source check-angle-patches gdal-java test-gdal-projection gen-gles-shim check-gen-gles-shim check-transplants check-ots-profiles test test-kernel test-cot-golden test-coord-golden test-rab-golden test-symbol-golden test-jni test-roundtrip test-tls test-tls-floor test-gdal-network test-commo-https test-mp-server test-quic test-render test-render-resize build-window-host test-render-window smoke-window test-shell exit-run g3-exit-servers g3-exit clean-vm-launch app test-app test-app-comms lint docs-site clean
 
 # The android.opengl.GLES20/30 runtime is GENERATED (dev/g2/gen-gles-shim.py):
 # two Java classes, the JNI bodies and the stub-mode libGLESv2. Edit the
@@ -53,6 +53,7 @@ help:
 	@echo "  exit-run       - G2 exit run (dev Mac): real imagery + vector + elevation in the shell window, 10 s gesture tour, zero dropped frames (dev/g2/shell/test/exit-run.sh)"
 	@echo "  g3-exit-servers - G3 exit run's OpenTAKServer (dev Mac): start it in VMPal's container engine, make the exit users, run the preflight (dev/g3/exit/servers.sh up)"
 	@echo "  g3-exit        - G3 exit run (dev Mac, GUI): two app copies enroll with OpenTAKServer, connect over TLS and see each other's contact, point on screen and chats (dev/g3/test/exit-run.sh)"
+	@echo "  clean-vm-launch - the bundle on a clean macOS VM (VMPal, MACTAK_CLEAN_VM): without a JDK the Java 21 panel; with one the bundled map, only the app's own libraries, commo through OpenTAKServer (dev/clean-vm/launch-test.sh)"
 	@echo "  lint           - shellcheck + bash -n over dev/**/*.sh; markdownlint/actionlint if installed"
 	@echo "  docs-site      - build the docs site (MkDocs, strict) into dev/docs-site/build/site"
 	@echo "  clean          - remove build outputs"
@@ -257,6 +258,12 @@ g3-exit-servers:
 # up (g3-exit-servers), a GUI session and Screen Recording for the terminal.
 g3-exit: app
 	bash dev/g3/test/exit-run.sh
+
+# #386 PR g: the bundle on a clean macOS VM, reverted to its snapshot each
+# run (dev/clean-vm/launch-test.sh). Needs VMPal, MACTAK_CLEAN_VM and
+# OpenTAKServer up (g3-exit-servers).
+clean-vm-launch: app
+	bash dev/clean-vm/launch-test.sh
 
 # G3: the SwiftUI app as build/MacTAK.app (engine, ANGLE, classes and the
 # map's starting data inside; a development bundle for this Mac).

@@ -51,8 +51,9 @@ shows what to install instead of the map. Any vendor's JDK 21 should work:
 - [Azul Zulu 21](https://www.azul.com/downloads/?version=java-21-lts&os=macos&architecture=arm-64-bit&package=jdk)
   (or `brew install --cask zulu@21`)
 
-Tested so far: Azul Zulu 21.0.13 (arm64), the oldest and only 21.x
-tested. Quit and reopen macTAK after installing a JDK.
+Tested so far (arm64): Azul Zulu 21.0.13, and Eclipse Temurin 21.0.13.1 in
+`~/Library/Java/JavaVirtualMachines` on a clean Mac (`make clean-vm-launch`).
+Quit and reopen macTAK after installing a JDK.
 
 ## Getting started
 

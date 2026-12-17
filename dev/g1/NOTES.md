@@ -3944,3 +3944,101 @@ all run from the bundle), `check-runtime`, `test-render`, `make test-app`
 golden tests, the licence check with and without `--bundle` (60
 components, 47 jars), `test-check-provenance.sh`, the pinned osv-scanner
 (0 unwaived) and `make lint` all pass.
+
+## G1.46 — the bundle on a clean Mac (2026-12-16, branch `deps/clean-vm-g`, issue #386 PR g)
+
+Part g is #386's last step and #152's last item. It runs the bundle on a
+Mac that has never built macTAK, from a snapshot, so a library the bundle
+lacks can't be found elsewhere on the machine.
+`make clean-vm-launch` runs `dev/clean-vm/launch-test.sh`.
+
+**The VM.** A VMPal macOS VM: 27.2.1, display 1440x900 at 2x, agent
+control on, a user account and nothing else. Its snapshot "clean 27.2.1
+(before macTAK, no JDK)" is taken before anything of macTAK's goes in, and
+every run reverts to it, before and after. VMPal Tools in the VM runs
+commands as the user (no admin exec), so the JDK goes in
+`~/Library/Java/JavaVirtualMachines`, which `java_home` searches too. The
+snapshot has an `/opt/homebrew`, which the check makes
+unreadable, so nothing loads from it. `MACTAK_CLEAN_VM` names the VM;
+`MACTAK_CLEAN_VM_SNAPSHOT` names the snapshot.
+
+The VM's macOS is 27.2.1, not the 27.0 floor; the floor itself is the
+`minos` check's (`check-provenance.py`). What this run adds is the
+machine: no Homebrew libraries, no JDK, no build tree.
+
+**What it checks.**
+
+- **Without a JDK:** the "macTAK needs Java 21" panel (#388) must be on
+  screen (VMPal's OCR) and the reason in the app's log.
+- **With the JDK:** the pinned Temurin 21.0.13.1+2 tarball (sha256
+  checked on both sides) goes in, then the app runs under
+  `DYLD_PRINT_LIBRARIES=1`. The engine must attach the bundled basemap and
+  elevation. The map's middle must be imagery, not black or one colour:
+  sampled every 4 px, under 20% black and at least 500 colours. And every
+  image dyld loaded must be one of:
+  - `Contents/Frameworks`,
+  - the app's binary,
+  - the JDK,
+  - `/usr/lib` or `/System`.
+- `--check-comms-runtime` (commo's OpenSSL legacy provider from
+  `Contents/Frameworks`) and `--check-symbols` must pass in the VM.
+- **Commo:** the VM's copy and one on the dev Mac run the G3 exit scripts
+  (G3 exit PR b) against OpenTAKServer with the mesh off. Each must hear the other
+  through the server and receive the other's point, both chats and both
+  receipts. Their places are inside the bundled basemap.
+
+**OpenTAKServer from the VM.** The exit's OTS publishes on 127.0.0.1
+only. A relay published on the Mac's address on VMPal's VM-only network
+(192.168.128.1) reaches the VM and not the LAN. A Python relay run from
+the terminal on the Mac received nothing: no Local Network permission,
+and ping from it says "No route to host" too. The relay is therefore an
+nginx `stream` proxy in VMPal's container engine, on OTS's compose
+network, using the nginx image OTS already pins
+(`dev/clean-vm/relay-nginx.conf`). It is plain TCP, so TLS stays end to
+end. The server's certificate names only "opentakserver", as for the G3
+exit, so the host isn't checked by name.
+
+**Local Network.** On first launch macOS asks whether macTAK may find
+devices on local networks (the mesh is on by default). Unanswered, the
+enrolment from the VM times out. The check clicks Allow under macTAK's
+prompt, found by its title, and never another prompt's. VMPal Tools has
+its own such prompt in the VM, left unanswered.
+
+**What the first runs found.**
+
+- **The Java 21 panel never showed** (#388's own fix). On the 1440x900
+  display the window was blank: no panel, no "Starting the map…", and a
+  sidebar of just "Markers". A view-tree dump (a `DYLD_INSERT_LIBRARIES`
+  helper, not committed) showed the split view's host 1880 pt tall in a
+  789 pt window, at y = −519.5. `JDKMissingView` had
+  `.frame(maxWidth: 440)` around text that wraps with
+  `fixedSize(vertical:)`. The split view sizes its detail at width 0 as
+  well, and there the panel asked for 1776 pt (740 pt at width 100). The
+  window grew to fit and pushed everything off screen. With
+  `.frame(width: 440)` it is 228 pt tall at every proposed width (checked
+  with `NSHostingController.sizeThatFits`), and the VM shows the panel.
+  A development Mac never saw it, because there the JDK is found.
+- **The bundle must stage a basemap.** Without one the map is black; the
+  check's preflight fails a `launch.json` with no `basemaps`.
+- **VMPal Tools reconnects once after the first sign-in from the
+  snapshot**, which dropped a 241 MB copy. The check now waits for three
+  answers in a row and retries a copy once.
+- **The app's log says PASS on a blank first frame.** With a basemap
+  attached, the engine logged "content pixels=0 … PASS": the app turns
+  the content gate off (`LaunchConfig.mapConfig`), but the verdict line
+  stays. This check reads the screen instead; #403 tracks the log line.
+- **OpenTAKServer's preflight failed once** with "certificate is not yet
+  valid" right after its test enrolment; three reruns passed (#404).
+
+**The first full run** (the #400 bundle with this fix and the San
+Francisco data, Temurin 21.0.13.1+2):
+
+- no JDK: the panel on screen, the reason logged;
+- dyld: 1296 images: 116 from `Contents/Frameworks`, the binary, 10 from
+  the JDK, 1169 from the system, 0 anywhere else;
+- the map area: 11.4% black (the margins), 1011 colours;
+- both runtime checks pass;
+- commo: both copies enrolled and met through OTS in 2.5 s;
+- the Mac's copy removed its 2 enrolled items.
+
+PASS.

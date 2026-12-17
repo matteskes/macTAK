@@ -390,6 +390,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     tracks them. Build- and test-only jars are waived per package and
     version as not shipped; `dev/deps/check-osv-waivers.py` (CI and
     `make lint`) fails if any of them is in `licenses/engine-jars.txt`.
+- Part g of #386: the bundle is checked on a clean Mac.
+  `make clean-vm-launch` (`dev/clean-vm/launch-test.sh`) reverts a VMPal
+  macOS VM that has never built macTAK to its snapshot (no JDK, no
+  Homebrew), copies the bundle in and checks, without a JDK, that the
+  "macTAK needs Java 21" panel shows and the reason is logged (#388).
+  The first run passes on macOS 27.2.1 (#152). With a pinned Temurin 21
+  installed, it checks:
+  - the bundled imagery is on screen;
+  - every library dyld loads comes from `Contents/Frameworks`, the JDK
+    or the system;
+  - `--check-comms-runtime` and `--check-symbols` pass;
+  - the VM's copy and a copy on the dev Mac meet through OpenTAKServer,
+    whose ports a relay container publishes on the VM-only network.
 - `AppDelegate.init`, the app's wiring, is split into named steps (audit
   S1, #381): the stores and the file-import setup become static factories
   in `AppDelegateSetup.swift`, the Data Packages list a factory too, and
@@ -605,6 +618,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The "macTAK needs Java 21" panel shows on a Mac without a JDK (#388,
+  found by the clean-VM check). Its width was only a maximum, so when the
+  split view laid out its detail at width 0 the wrapped text asked for
+  ~1800 pt of height. The window then grew past a 1440x900 screen,
+  leaving it blank: no panel, and a sidebar cut down to "Markers". The
+  panel is now 440 pt wide and 228 pt tall at any proposed width.
 - The app no longer starts a JDK other than 21 (#388).
   `/usr/libexec/java_home -v 21` answers a version it can't match with
   the default JDK and exit 0 (the trap `dev/jdk.sh` already guards), so

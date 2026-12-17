@@ -27,6 +27,9 @@ __pycache__/
 # docs site: staged pages, built site and the MkDocs venv (dev/docs-site/build.sh)
 /dev/docs-site/build/
 
+# clean-VM launch check: runs and the cached JDK (dev/clean-vm/launch-test.sh)
+/dev/clean-vm/build/
+
 # G3 Swift app: SwiftPM build tree
 /app/.build/
 /app/.swiftpm/
