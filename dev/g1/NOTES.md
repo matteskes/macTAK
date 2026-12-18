@@ -4150,3 +4150,51 @@ own runtime; `--check-symbols` loaded libjvm from
 `MACTAK_JAVA_HOME` unset; `codesign --verify --deep --strict` passes. The
 app grows from 226 MB to 310 MB (the runtime is 84 MB). `make test-app`:
 542 tests, 0 failures (1 skipped, the network geocoder).
+
+## G1.49 — no build paths in the bundle (2026-12-17, branch `deps/neutral-build-paths`, issue #408)
+
+**The problem.** Ten of the bundle's libraries contained `/Users/`: GDAL,
+PROJ, glib, gettext's libintl and libxml2 had compiled in default folders
+under this Mac's `dev/deps/dist` (GDAL's data, plugin and gdalrc folders;
+PROJ's data folder; glib's locale, charset-alias and GIO module folders;
+libintl's LOCALEDIR; libxml2's default XML catalog), and the engine, commo,
+GDAL's Java bindings, libtiff and the app binary carried source and
+object-file paths in `__FILE__` strings and debug symbols. The app already
+points GDAL and PROJ at the bundle's data, so the defaults were unused on
+users' Macs, but they shipped the build user's name, and on a Mac where
+those folders existed a library could read files from outside the bundle.
+`RUNTIME-MANIFEST.txt` and `java/classes/.input-set` carried paths too.
+
+**The defaults.** GDAL, glib, gettext (libintl) and libxml2's compiled-in
+folders now point under `/var/empty/mactak-<library>`, as OpenSSL's already
+did: `/var/empty` exists on every Mac, is root's, empty and read-only, so a
+default there finds nothing. GDAL is configured on that prefix and installed
+into dist with `cmake --install --prefix`; glib and gettext install into a
+staging folder (DESTDIR) and are moved into dist (`stage_into_dist` in
+`dev/deps/lib.sh`); libxml2 sets only its sysconfdir there. PROJ is built
+with `EMBED_PROJ_DATA_PATH=OFF`. `undo_neutral` rewrites the pkg-config,
+libtool, `*-config` and CMake files back to dist, and `rpath_ids` now also
+turns glib's references to each other into `@rpath`.
+
+**The prefix map.** Every dev/deps build, the engine, commo and GDAL's Java
+bindings compile with `-ffile-prefix-map=<build folder>=/mactak-<part>`, so
+`__FILE__` names no Mac's folder. OpenSSL is the exception: it already
+compiles with source-relative paths and records its compiler flags in
+libcrypto (`OpenSSL_version`), so `build-deps.sh`'s CPPFLAGS is unset for it.
+
+**Strip, manifest, input set.** `stage-runtime.py` runs `strip -S` on every
+library it stages, and `app/bundle.sh` on the app binary: debug symbols name
+each object file's build path. The binary shrinks by 1.5 MB.
+`app/bundle.sh` writes `RUNTIME-MANIFEST.txt`'s sources relative to the
+checkout (after the provenance checks, which need full paths) and drops
+`java/classes/.input-set`.
+
+**The guards.** `build-deps.sh` fails if any dist library contains the
+`dev/deps` folder's path, and `app/bundle.sh` fails if any file in
+`MacTAK.app` contains the checkout's path or the home folder.
+
+**Results.** Built from scratch in the worktree: no file in `MacTAK.app`
+contains `/Users/`; `make test-app-bundle` passes (36 libraries, all macTAK's
+own builds; 72 Mach-O files load only what the bundle carries or macOS
+provides; both renders and commo ran on the bundle alone); `make test-render`
+passes. The app is 306 MB (310 MB before).

@@ -24,9 +24,9 @@ Cflags: -I$(xcrun --show-sdk-path)/usr/include/ffi
 EOF
   (
     export PKG_CONFIG_PATH="$DIST/lib/pkgconfig:$sdk_pc"
-    export CPPFLAGS="-I$DIST/include"
+    export CPPFLAGS="$PREFIX_MAP -I$DIST/include"
     export LDFLAGS="-L$DIST/lib"
-    meson setup "$WORK/glib-build" "$src" --prefix="$DIST" --libdir=lib \
+    meson setup "$WORK/glib-build" "$src" --prefix="$(neutral glib)" --libdir=lib \
       --buildtype=release -Ddefault_library=shared --wrap-mode=nofallback \
       -Dtests=false -Dinstalled_tests=false -Dintrospection=disabled -Dnls=disabled \
       -Dman-pages=disabled -Ddocumentation=false -Ddtrace=disabled -Dsystemtap=disabled \
@@ -35,9 +35,12 @@ EOF
       || { tail -30 "$WORK/glib-setup.log" >&2; die "glib setup failed"; }
     meson compile -C "$WORK/glib-build" -j "$JOBS" > "$WORK/glib-build.log" 2>&1 \
       || { tail -30 "$WORK/glib-build.log" >&2; die "glib build failed"; }
-    meson install -C "$WORK/glib-build" > "$WORK/glib-install.log" 2>&1 \
+    meson install -C "$WORK/glib-build" --destdir "$WORK/glib-stage" > "$WORK/glib-install.log" 2>&1 \
       || { tail -30 "$WORK/glib-install.log" >&2; die "glib install failed"; }
   )
+  # configured on the neutral prefix, so glib's locale, charset-alias and
+  # module folders lead nowhere (#408); moved into dist
+  stage_into_dist glib "$WORK/glib-stage"
   # meson writes absolute install names; the globs cover every library glib
   # installs (girepository builds even with introspection off)
   rpath_ids "$DIST"/lib/lib{glib,gobject,gio,gmodule,gthread,girepository}-2.0*.dylib

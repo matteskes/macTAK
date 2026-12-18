@@ -108,9 +108,10 @@ for pkg in gdal ogr osr; do swig_pkg "$pkg" -c++; done
 JNI_LIB="$DEST/libgdalalljni.dylib"
 log "compiling libgdalalljni.dylib against $DEPS"
 OBJ="$WORK/obj"; rm -rf "$OBJ"; mkdir -p "$OBJ"
+# -ffile-prefix-map: no build-folder path in the library (#408).
 # -fno-strict-aliasing: required by SWIG's upcast code (GDAL changeset 16006).
 read -r -a GDAL_CFLAGS <<< "$("$GDAL_CONFIG" --cflags)"
-CFLAGS_COMMON=(-arch arm64 -O2 -fno-strict-aliasing -Wno-deprecated-declarations
+CFLAGS_COMMON=(-arch arm64 -O2 -fno-strict-aliasing -Wno-deprecated-declarations -ffile-prefix-map="$WORK=/mactak-gdal-java"
   "${GDAL_CFLAGS[@]}" -I"$ROOT/dev/g1/jdk-include" -I"$ROOT/dev/g1/jdk-include/darwin")
 : > "$WORK/clang.log"
 for pkg in gdal ogr osr; do

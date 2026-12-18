@@ -829,6 +829,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- The bundle no longer carries the build Mac's folders. Ten of its
+  libraries contained `/Users/` paths: GDAL, PROJ, glib, libintl and
+  libxml2 compiled in default folders under the build machine's
+  `dev/deps/dist`, and the engine, commo, GDAL's Java bindings, libtiff and
+  the app binary carried source and object paths in `__FILE__` strings and
+  debug symbols. The defaults were unused — the app points GDAL and PROJ at
+  the bundle's own data — but they named the build user, and on a Mac where
+  one of those folders existed a library could read files from outside the
+  bundle. GDAL, glib, libintl and libxml2 now default to
+  `/var/empty/mactak-<library>`, as OpenSSL's already did: root's, empty and
+  read-only on every Mac, so nothing is found there. PROJ compiles no data
+  folder in, every build maps its build folder away with
+  `-ffile-prefix-map`, staged libraries and the app binary are stripped, and
+  two guards fail the builds if a dist library or bundle file names the
+  build folder or home folder. No file in `MacTAK.app` contains `/Users/`
+  now; the app is 306 MB (310 MB before) (#408; `dev/g1/NOTES.md` §G1.49).
+
 - curl, static in commo, moves from 8.23.0 to 8.24.0, Homebrew's
   current release (`dev/g1/fetch-curl.sh`; `dev/g1/NOTES.md` §G1.38).
   Of the 19 CVEs it fixes, none reaches macTAK's curl: it is built on

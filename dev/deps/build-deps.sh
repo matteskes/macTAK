@@ -50,6 +50,7 @@ for r in "$HERE"/recipes/*.sh; do
   # shellcheck source=/dev/null
   source "$r"
 done
+export CPPFLAGS="$PREFIX_MAP"
 
 BREW_NEEDS=(cmake ninja meson pkgconf)
 # the Homebrew libraries these link, at the versions Brewfile.lock.json pins
@@ -115,6 +116,22 @@ for lib in "$DIST"/lib/*.dylib "$DIST"/lib/ossl-modules/*.dylib; do
   fi
 done
 (( bad == 0 )) || die "dist failed its link checks"
+
+# no library may carry this checkout's paths (#408): the build folder's
+# compiled-in defaults and source paths would ship in every bundle
+log "checking dist's libraries for build paths"
+for lib in "$DIST"/lib/*.dylib "$DIST"/lib/ossl-modules/*.dylib; do
+  [[ -L "$lib" ]] && continue
+  # strings | grep -q would SIGPIPE under pipefail (check-pipefail-grep):
+  # capture, then grep what the capture holds
+  strs="$(strings -a "$lib")"
+  if grep -qF -- "$HERE" <<<"$strs"; then
+    echo "  $lib contains a build path:" >&2
+    grep -F -- "$HERE" <<<"$strs" | head -3 >&2
+    bad=1
+  fi
+done
+(( bad == 0 )) || die "dist's libraries contain build paths (above)"
 
 {
   echo "macTAK native deps, built $(date -u +%Y-%m-%dT%H:%M:%SZ) by dev/deps/build-deps.sh"
