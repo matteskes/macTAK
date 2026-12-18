@@ -6,6 +6,7 @@ build_proj() {
   src="$(fetch proj)"
   cmake -S "$src" -B "$WORK/proj" "${CMAKE_COMMON[@]}" \
     -DENABLE_CURL=OFF \
+    -DEMBED_PROJ_DATA_PATH=OFF \
     -DENABLE_TIFF=ON \
     -DTIFF_INCLUDE_DIR="$DIST/include" \
     -DTIFF_LIBRARY="$DIST/lib/libtiff.dylib" \

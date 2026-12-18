@@ -9,7 +9,7 @@ build_librttopo() {
   src="$(fetch librttopo)"
   (
     cd "$src"
-    export CPPFLAGS="-I$DIST/include" LDFLAGS="-L$DIST/lib -Wl,-rpath,@loader_path"
+    export CPPFLAGS="$PREFIX_MAP -I$DIST/include" LDFLAGS="-L$DIST/lib -Wl,-rpath,@loader_path"
     ./configure --prefix="$DIST" --disable-static \
       --with-geosconfig="$DIST/bin/geos-config" \
       > "$WORK/librttopo-configure.log" 2>&1 || { tail -30 "$WORK/librttopo-configure.log" >&2; exit 1; }

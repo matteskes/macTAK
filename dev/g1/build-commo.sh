@@ -164,7 +164,7 @@ log "generating protobuf C++ (dev/deps protoc)"
 make -C "$WORK/commo/core/impl" protogen \
   TAKTHIRDPARTYDIR="$WORK/shim" PROTOC="$PROTOC"
 for cc in "$WORK"/commo/core/impl/protobuf/*.pb.cc; do
-  clang++ -c -std=c++17 -g -O2 -fPIC \
+  clang++ -c -std=c++17 -g -O2 -fPIC -ffile-prefix-map="$WORK=/mactak-commo" \
     -I"$WORK/commo/core/impl/protobuf" -I"$WORK/shim/include" \
     -o "${cc%.cc}.o" "$cc"
 done
@@ -179,6 +179,7 @@ log "building libcommoncommo (core/impl, -j$JOBS)"
 # (#401): naming them all costs nothing, as ld64 takes from an archive only
 # the members that resolve a symbol, and finds them in any order.
 # -dead_strip_dylibs still drops any dylib that resolved no symbol.
+# -ffile-prefix-map: __FILE__ relative to the build folder, not this Mac's path (#408).
 ABSL_LIBS=""
 for f in "$DEPS/lib"/libabsl_*.a; do
   [[ -e "$f" ]] || continue
@@ -187,7 +188,7 @@ for f in "$DEPS/lib"/libabsl_*.a; do
   base="${base%.a}"      # absl_x
   ABSL_LIBS+=" -l$base"
 done
-CORE_CXXFLAGS="-g -O2 -fPIC -std=c++17 -Wall -fstack-protector-all \
+CORE_CXXFLAGS="-g -O2 -fPIC -ffile-prefix-map=$WORK=/mactak-commo -std=c++17 -Wall -fstack-protector-all \
  -D__STDC_FORMAT_MACROS -DCURL_STATICLIB \
  -I../include -I$WORK/shim/include/libxml2 -I$WORK/shim/include \
  -Wl,-rpath,$DEPS/lib -Wl,-dead_strip_dylibs \
@@ -223,7 +224,7 @@ log "building libcommoncommojni (jni/native TARGET=macos)"
 # macTAK shim: OpenSSL 3 legacy provider loader for RC2-40 data-package PKCS#12
 # (the Makefile compiles every *.cpp in jni/native and links libcrypto).
 cp "$G1/jni-extra/mactak_ssl.cpp" "$WORK/commo/jni/native/"
-JNI_CXXFLAGS="-g -O2 -fPIC -std=c++17 -Wall -Wno-unused \
+JNI_CXXFLAGS="-g -O2 -fPIC -ffile-prefix-map=$WORK=/mactak-commo -std=c++17 -Wall -Wno-unused \
  -D__STDC_LIMIT_MACROS -DCURL_STATICLIB -fstack-protector-all \
  -I$WORK/commo/core/include -I$WORK/shim/include \
  -I$WORK/shim/PGSC_Utils/include \

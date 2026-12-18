@@ -9,7 +9,7 @@ build_freexl() {
   (
     cd "$src" || exit
     export PKG_CONFIG_PATH="$DIST/lib/pkgconfig"
-    export CPPFLAGS="-I$DIST/include"
+    export CPPFLAGS="$PREFIX_MAP -I$DIST/include"
     export LDFLAGS="-L$DIST/lib -Wl,-rpath,@loader_path"
     ./configure --prefix="$DIST" --disable-static --disable-silent-rules \
       > "$WORK/freexl-configure.log" 2>&1 || { tail -30 "$WORK/freexl-configure.log" >&2; die "freexl configure failed"; }

@@ -22,7 +22,7 @@ build_libspatialite() {
       || { echo "libspatialite: the sqlite3_enable_load_extension call moved; recheck $sp" >&2; exit 1; }
     sed -i '' 's|sqlite3_enable_load_extension (handle, 1);|/* macTAK: no extension loading */|' "$sp"
     export PKG_CONFIG_PATH="$DIST/lib/pkgconfig"
-    export CPPFLAGS="-I$DIST/include"
+    export CPPFLAGS="$PREFIX_MAP -I$DIST/include"
     export LDFLAGS="-L$DIST/lib -Wl,-rpath,@loader_path"
     ./configure --prefix="$DIST" --disable-static --disable-examples \
       --enable-geocallbacks --enable-rttopo=yes --disable-libxml2 \

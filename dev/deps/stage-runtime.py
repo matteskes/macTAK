@@ -10,6 +10,7 @@ each relocatable:
   - its only rpath is @loader_path, so the set finds itself wherever DEST
     goes (an app's Contents/Frameworks, a test directory);
   - install_name_tool breaks the signature, so each is ad-hoc re-signed.
+  - debug symbols are stripped: they name each object file's build path.
 
 DEST/RUNTIME-MANIFEST.txt records each staged file's source and SHA-256.
 The resolver is check-closure.py's, so staging and checking walk the same
@@ -108,6 +109,8 @@ def main(argv):
         cmd.append(out)
         run(cmd)
         run(["install_name_tool", "-add_rpath", "@loader_path", out])
+        # debug symbols name every object file by its build path (#408)
+        run(["strip", "-S", out])
         run(["codesign", "--force", "--sign", "-", out])
         with open(out, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()

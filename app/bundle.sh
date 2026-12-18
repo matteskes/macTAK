@@ -86,9 +86,14 @@ ENGINE="$CONTENTS/Resources/engine"
 FRAMEWORKS="$CONTENTS/Frameworks"
 mkdir -p "$CONTENTS/MacOS" "$ENGINE/java" "$ENGINE/data"
 cp "$BIN_DIR/MacTAK" "$CONTENTS/MacOS/MacTAK"
+# its debug symbols name every source and object file by its build path
+# (#408); the codesign below seals the stripped binary
+strip -S "$CONTENTS/MacOS/MacTAK" 2>/dev/null
 cp "$HERE/Info.plist" "$CONTENTS/Info.plist"
 
 cp -R "$OUT" "$ENGINE/java/classes"
+# the render build's own record of its input paths; nothing reads it here (#408)
+rm -f "$ENGINE/java/classes/.input-set"
 jars=()
 IFS=':' read -r -a cp_entries <<<"$CP"
 for jar in "${cp_entries[@]}"; do
@@ -136,6 +141,9 @@ python3 -I "$REPO/dev/deps/brew-pins.py" --manifest "$ENGINE/RUNTIME-MANIFEST.tx
 # nothing from Homebrew, and ANGLE built from source (#386)
 python3 -I "$REPO/dev/deps/check-provenance.py" "$ENGINE/RUNTIME-MANIFEST.txt" \
   || { echo "bundle.sh: the bundle would ship a library from outside macTAK's own builds" >&2; exit 1; }
+# the checks above need the sources' full paths; the bundle keeps them
+# relative to the checkout (#408)
+sed -i '' "s|  $REPO/|  |" "$ENGINE/RUNTIME-MANIFEST.txt"
 cp -R "$DEPS/share/gdal" "$ENGINE/gdal"
 cp -R "$DEPS/share/proj" "$ENGINE/proj"
 # the EGM96 geoid for altitudes in MSL (G3.6): the engine's own grid
@@ -190,6 +198,13 @@ codesign --force --sign - "$APP_OUT" >/dev/null 2>&1 \
   || { echo "bundle.sh: ad-hoc codesign failed" >&2; exit 1; }
 python3 -I "$REPO/dev/deps/check-bundle.py" "$APP_OUT" \
   || { echo "bundle.sh: the bundle loads something from outside itself" >&2; exit 1; }
+# no file in the app may name this checkout or home folder (#408)
+leaks="$(grep -rlF -e "$REPO" -e "$HOME/" "$APP_OUT" || true)"
+if [[ -n "$leaks" ]]; then
+  echo "bundle.sh: these files contain a build path:" >&2
+  while IFS= read -r f; do printf '  %s\n' "$f" >&2; done <<<"$leaks"
+  exit 1
+fi
 python3 -I "$REPO/dev/deps/check-licenses.py" --bundle "$APP_OUT" \
   || { echo "bundle.sh: the bundle carries something the license inventory doesn't know" >&2; exit 1; }
 echo "bundle.sh: $APP_OUT ($(du -sh "$APP_OUT" | cut -f1))"
