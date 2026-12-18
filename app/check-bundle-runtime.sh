@@ -5,7 +5,7 @@
 # build/MacTAK.app links only what the bundle carries; this proves it at
 # runtime: RenderSmoke, from the bundle's classes and jars, renders through
 # the bundle's Frameworks with the bundle's GDAL and PROJ data, and dyld
-# must load nothing from outside the bundle, /usr/lib, /System and the JDK.
+# must load nothing from outside the bundle, /usr/lib and /System.
 # The app itself then starts commo (--check-comms-runtime), which must load
 # OpenSSL's legacy provider from the bundle (G3.2d), and boots its JVM to
 # draw MIL-STD-2525 symbols with the bundled renderers (--check-symbols, G3.7a).
@@ -16,7 +16,9 @@
 # dev/deps/dist, where the build tree's GDAL/PROJ and proj.db live, is moved
 # aside for the run, so neither can stand in for the bundle's.
 #
-# Needs: build/MacTAK.app (make app), JDK 21, the GDAL CLI (make-imagery.sh).
+# Needs: build/MacTAK.app (make app), the GDAL CLI (make-imagery.sh). The
+# JDK 21 is for the fixture's javac only; everything runs on the bundle's
+# runtime.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # <repo>/app
@@ -35,6 +37,8 @@ die() { log "FAIL: $*" >&2; exit 1; }
 source "$ROOT/dev/jdk.sh"
 JDK="$(mactak_jdk_home 21)" || die "JDK 21 not found (dev/jdk.sh)"
 JDK="$(cd "$JDK" && pwd -P)"
+RUNTIME="$APP/Contents/runtime/Contents/Home"
+[[ -x "$RUNTIME/bin/java" ]] || die "no Java runtime in $APP — run make app"
 
 WORK="$(mktemp -d)"
 restore() {
@@ -73,7 +77,7 @@ smoke() {
   local name="$1"; shift
   set +e
   GDAL_DATA="$ENGINE/gdal" PROJ_DATA="$ENGINE/proj" MACTAK_HOME="$WORK" DYLD_PRINT_LIBRARIES=1 \
-    "$JDK/bin/java" -classpath "$classpath" \
+    "$RUNTIME/bin/java" -classpath "$classpath" \
       -Djava.library.path="$FRAMEWORKS" -Djava.awt.headless=true \
       -Dmactak.gdal.data="$ENGINE/gdal" \
       -Dorg.slf4j.simpleLogger.defaultLogLevel=warn \
@@ -100,7 +104,10 @@ smoke layer --layer "$ROOT/dev/g1/headless/test/fixtures/sf-landmarks.geojson" \
 
 log "3. commo starts from the bundle and loads OpenSSL's legacy provider from it (G3 trap 7)"
 set +e
-DYLD_PRINT_LIBRARIES=1 "$APP/Contents/MacOS/MacTAK" --check-comms-runtime > "$WORK/comms.log" 2>&1
+# env, not a VAR=value prefix: macOS drops DYLD_* for /usr/bin/env itself,
+# a system binary, but env sets it for the app it starts
+env -u JAVA_HOME -u MACTAK_JAVA_HOME DYLD_PRINT_LIBRARIES=1 \
+  "$APP/Contents/MacOS/MacTAK" --check-comms-runtime > "$WORK/comms.log" 2>&1
 comms_rc=$?
 set -e
 grep '^check-comms-runtime:' "$WORK/comms.log" | sed 's/^/    /' || true
@@ -110,23 +117,26 @@ grep -qE "^dyld\[[0-9]+\]: (<[0-9A-F-]+> )?($(cd "$APP" && pwd -P)|$APP)/Content
 
 log "4. the bundle's JVM draws MIL-STD-2525 symbols, 2525C and 2525D (G3.7a)"
 set +e
-DYLD_PRINT_LIBRARIES=1 "$APP/Contents/MacOS/MacTAK" --check-symbols > "$WORK/symbols.log" 2>&1
+env -u JAVA_HOME -u MACTAK_JAVA_HOME DYLD_PRINT_LIBRARIES=1 \
+  "$APP/Contents/MacOS/MacTAK" --check-symbols > "$WORK/symbols.log" 2>&1
 symbols_rc=$?
 set -e
 grep '^check-symbols:' "$WORK/symbols.log" | sed 's/^/    /' || true
 (( symbols_rc == 0 )) || { log "FAIL: the bundle's renderers didn't draw as expected"; status=1; }
+grep -qE "^dyld\[[0-9]+\]: (<[0-9A-F-]+> )?($(cd "$APP" && pwd -P)|$APP)/Contents/runtime/Contents/Home/lib/server/libjvm.dylib$" "$WORK/symbols.log" \
+  || { log "FAIL: the app's JVM didn't load from Contents/runtime"; status=1; }
 
 # "dyld[PID]: <UUID> PATH" (or, on older systems, "dyld[PID]: PATH"); dyld's
 # other lines ("move loaded to delayed: ...") name no path
 loaded="$(sed -nE 's#^dyld\[[0-9]+\]: (<[0-9A-F-]+> )?(/.*)$#\2#p' "$WORK/imagery.log" "$WORK/layer.log" "$WORK/comms.log" "$WORK/symbols.log" | sort -u)"
 [[ -n "$loaded" ]] || die "dyld reported no images (DYLD_PRINT_LIBRARIES had no effect?)"
 app_real="$(cd "$APP" && pwd -P)"
-outside="$(grep -vE "^($app_real/|$APP/|/usr/lib/|/System/|$JDK/)" <<<"$loaded" || true)"
+outside="$(grep -vE "^($app_real/|$APP/|/usr/lib/|/System/)" <<<"$loaded" || true)"
 from_app="$(grep -cE "^($app_real|$APP)/Contents/Frameworks/" <<<"$loaded" || true)"
 if [[ -n "$outside" ]]; then
-  log "FAIL: images loaded from outside the bundle, /usr/lib, /System and the JDK:"
+  log "FAIL: images loaded from outside the bundle, /usr/lib and /System:"
   while IFS= read -r image; do printf '    %s\n' "$image"; done <<<"$outside"
   status=1
 fi
 (( status == 0 )) || exit 1
-log "PASS: both renders ran on the bundle's $from_app Frameworks libraries and its GDAL/PROJ data, commo loaded the bundle's legacy provider, its JVM drew 2525 symbols; nothing loaded from outside it"
+log "PASS: both renders ran on the bundle's $from_app Frameworks libraries and its GDAL/PROJ data, commo loaded the bundle's legacy provider, its JVM (the bundle's own Java runtime) drew 2525 symbols; nothing loaded from outside the bundle, /usr/lib and /System"

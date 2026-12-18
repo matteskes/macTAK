@@ -50,6 +50,10 @@ static int jdk_matches(const char *home, const char *major) {
     return version && arch;
 }
 
+int mactak_jdk_matches(const char *home, const char *major) {
+    return home && *home && major && *major && jdk_matches(home, major);
+}
+
 const char *mactak_java_home(const char *major, int *missing, char *err, size_t errLen) {
     *missing = 0;
     if (!major || !*major) { snprintf(err, errLen, "bad JDK major version"); return NULL; }

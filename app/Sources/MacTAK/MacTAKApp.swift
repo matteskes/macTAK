@@ -624,8 +624,6 @@ struct ContentView: View {
             Text("Starting the map…").padding(8).background(.regularMaterial, in: Capsule()).padding()
         case .failed(let why):
             Text(why).padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)).padding()
-        case .needsJDK:
-            JDKMissingView().padding()
         case .running:
             EmptyView()
         }

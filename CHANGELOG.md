@@ -19,15 +19,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   lacks a module, or links or needs anything outside that. CI builds it on
   a cache miss (`jdk-runtime` job) and checks a cached one the same way.
   Building it needs Homebrew's autoconf, now in the Brewfile, and Xcode's
-  Metal Toolchain. The app doesn't ship it yet.
+  Metal Toolchain. The app ships it (next entry).
 
-- When no JDK 21 for Apple silicon is installed, the app says so (#388):
-  a "macTAK needs Java 21" panel in place of the map, with links to
-  Eclipse Temurin 21 and Azul Zulu 21 and a Quit button, instead of the
-  raw `java_home` error. The error still goes to the console log, as does
-  any other reason the map doesn't start. The README's new "Running
-  macTAK" section names the prerequisite and the JDK tested (Azul Zulu
-  21.0.13, arm64).
+- MacTAK.app carries its own Java runtime (#388): `make app` stages the
+  `make jdk-runtime` build in `Contents/runtime/Contents/Home`, and the
+  app always starts it, so nothing needs installing. `MACTAK_JAVA_HOME`
+  points the app at another JDK 21 for development; `JAVA_HOME` is
+  ignored inside the app. A missing or damaged runtime shows the reason
+  in place of the map. bundle.sh fails if the engine's jars need a Java
+  module the runtime lacks (jdeps), check-bundle.py checks the runtime's
+  Mach-O files like the rest, and `make test-app-bundle` requires the
+  app's JVM to load from Contents/runtime. The clean-VM check now runs
+  with no JDK in the VM.
 - A dependency watch for the libraries macTAK builds from upstream
   source (#389): each `dev/deps/deps.lock` pin names its NVD product, its
   release-monitoring.org project and a search word. A pull request that
@@ -404,13 +407,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Part g of #386: the bundle is checked on a clean Mac.
   `make clean-vm-launch` (`dev/clean-vm/launch-test.sh`) reverts a VMPal
   macOS VM that has never built macTAK to its snapshot (no JDK, no
-  Homebrew), copies the bundle in and checks, without a JDK, that the
-  "macTAK needs Java 21" panel shows and the reason is logged (#388).
-  The first run passes on macOS 27.2.1 (#152). With a pinned Temurin 21
-  installed, it checks:
+  Homebrew), copies the bundle in and checks it. The first run passed on
+  macOS 27.2.1 (#152) with a pinned Temurin 21 installed in the VM; since
+  the app carries its own runtime (#388), the VM stays without a JDK.
+  It checks:
   - the bundled imagery is on screen;
-  - every library dyld loads comes from `Contents/Frameworks`, the JDK
-    or the system;
+  - every library dyld loads comes from the app's own files (Frameworks,
+    its binary, its Java runtime) or the system, and libjvm from the
+    app's runtime;
   - `--check-comms-runtime` and `--check-symbols` pass;
   - the VM's copy and a copy on the dev Mac meet through OpenTAKServer,
     whose ports a relay container publishes on the VM-only network.
@@ -646,12 +650,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- The "macTAK needs Java 21" panel shows on a Mac without a JDK (#388,
-  found by the clean-VM check). Its width was only a maximum, so when the
-  split view laid out its detail at width 0 the wrapped text asked for
-  ~1800 pt of height. The window then grew past a 1440x900 screen,
-  leaving it blank: no panel, and a sidebar cut down to "Markers". The
-  panel is now 440 pt wide and 228 pt tall at any proposed width.
 - The app no longer starts a JDK other than 21 (#388).
   `/usr/libexec/java_home -v 21` answers a version it can't match with
   the default JDK and exit 0 (the trap `dev/jdk.sh` already guards), so

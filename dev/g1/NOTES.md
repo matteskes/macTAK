@@ -4090,3 +4090,63 @@ Built from scratch in the worktree (`dev/deps/dist` too), ANGLE engine:
   542 tests, 0 failures, 1 skipped (Apple's geocoder, network only).
 
 PASS.
+
+## G1.48 — the app carries its Java runtime (2026-12-17, branch `jdk/bundle-runtime`, issue #388 part b)
+
+**Why.** The app started a JDK 21 installed on the Mac, and when it found
+none it showed a "macTAK needs Java 21" panel in place of the map; the
+clean-VM check (G1.46) installed a pinned Temurin into the VM to get past
+that. The runtime `make jdk-runtime` builds (#388 part a) now ships in the
+bundle instead: nothing to install, one Java the app is tested with, and
+the VM stays without a JDK: the app must run on its bundled runtime alone.
+
+**Where it lives.** `Contents/runtime/Contents/Home`, the layout jpackage
+uses for a runtime it bundles; `app/bundle.sh` copies
+`dev/jdk/runtime-dist/runtime` there and fails if the runtime isn't the
+openjdk build `deps.lock` pins. Its PROVENANCE.txt goes beside the engine
+data, as `Contents/Resources/engine/JAVA-RUNTIME-PROVENANCE.txt`, not
+inside the runtime: codesign treats that tree as code.
+
+**Which Java the app starts.** `$MACTAK_JAVA_HOME` when set (the
+development override), else the app's own runtime when running from an
+.app, else, outside a bundle (where `swift run` and the tests live), the
+old lookup, `$JAVA_HOME` then `/usr/libexec/java_home`. A bad override or
+a missing or damaged runtime is an error naming the reason, never a silent
+fallback to another JDK; inside the app `JAVA_HOME` is ignored.
+
+**libjvm's install name.** The JDK's `lib/*.dylib` link
+`@rpath/libjvm.dylib` with no rpath pointing at `lib/server`. At run time
+libjli has already loaded libjvm, so dyld reuses that image and the name
+never needs resolving. `dev/deps/check-bundle.py` resolves that one name
+only inside a directory ending in `Contents/runtime/Contents/Home`, to
+that home's `lib/server/libjvm.dylib`; `dev/deps/test-check-bundle.sh`
+proves the rule is scoped: the same libjvm/libuser pair passes inside such
+a tree and fails outside it.
+
+**The jdeps canary.** The runtime holds only the modules jlink was given.
+`app/bundle.sh` runs jdeps over the engine's classes and jars, compares
+the module list with the runtime's `--list-modules`, and fails the bundle
+on a module the runtime lacks, so a jar that starts needing one fails
+here, not on a user's Mac.
+
+**Three traps the bundle check caught.**
+
+- jlink writes a release file with only JAVA_VERSION and MODULES, and the
+  app accepts only a home whose release file says `OS_ARCH="aarch64"`, so
+  the first bundle rejected its own runtime ("missing or damaged").
+  `build-runtime.sh` now adds IMPLEMENTOR, OS_ARCH and OS_NAME back with
+  jlink's `--release-info add:` and fails if OS_ARCH is missing.
+- jdeps prints warnings on stdout before its module list (android-port
+  splits `java.awt.font` with java.desktop), so bundle.sh reads only the
+  last line and requires it to be a module list.
+- `DYLD_PRINT_LIBRARIES=1 env -u JAVA_HOME …` logs nothing: macOS drops
+  `DYLD_*` variables for `/usr/bin/env`, a system binary. The variable
+  goes after `env`, which sets it for the app.
+
+**Results.** `make test-app-bundle` passes: 72 Mach-O files load only what
+the bundle carries and macOS provides; both renders ran on the bundle's
+own runtime; `--check-symbols` loaded libjvm from
+`Contents/runtime/Contents/Home/lib/server`, with `JAVA_HOME` and
+`MACTAK_JAVA_HOME` unset; `codesign --verify --deep --strict` passes. The
+app grows from 226 MB to 310 MB (the runtime is 84 MB). `make test-app`:
+542 tests, 0 failures (1 skipped, the network geocoder).

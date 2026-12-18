@@ -17,6 +17,10 @@
  * filled; *missing is set to 1 when no such JDK is installed, 0 otherwise. */
 const char *mactak_java_home(const char *major, int *missing, char *err, size_t errLen);
 
+/* 1 when <home>/release says an arm64 JDK whose major version is `major`
+ * (JAVA_VERSION="<major>.…" or "<major>", OS_ARCH="aarch64"), else 0. */
+int mactak_jdk_matches(const char *home, const char *major);
+
 /* dlopen libjli.dylib under javaHome (the probe list as before, NOTES §M3,
  * verified 2026-11-05: the JDK 8 layout jre/lib/jli/libjli.dylib, its bundle
  * copy Contents/MacOS/libjli.dylib, and the JDK 9+ layout lib/libjli.dylib)
