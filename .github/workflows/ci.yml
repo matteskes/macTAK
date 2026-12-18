@@ -228,6 +228,87 @@ jobs:
             dev/g1/native-dist/takengine-jni-kernel.xml
           if-no-files-found: error
 
+  jdk-runtime:
+    name: Java runtime from source (macOS arm64)
+    # #388: the Java runtime MacTAK.app will ship, OpenJDK 21 built from
+    # the deps.lock pin by dev/jdk/build-runtime.sh and trimmed with
+    # jlink. Cached on the openjdk pin line, the script and the
+    # Xcode version: a hit restores the ~84 MB runtime, a miss builds it
+    # (~2 min on the dev Mac's 18 cores, more on a 3-CPU runner).
+    # Nothing consumes it yet; #388's second PR bundles it.
+    needs: changes
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - name: Check out macTAK
+        if: needs.changes.outputs.changed == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Xcode version (part of the cache key)
+        id: xcode
+        if: needs.changes.outputs.changed == 'true'
+        run: echo "version=$(xcodebuild -version | tr '\n' ' ' | tr -cs 'A-Za-z0-9.' '-')" >> "$GITHUB_OUTPUT"
+
+      - name: The openjdk pin (part of the cache key)
+        id: pin
+        if: needs.changes.outputs.changed == 'true'
+        run: echo "hash=$(grep '^openjdk ' dev/deps/deps.lock | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the runtime (dev/jdk/runtime-dist)
+        id: cache
+        if: needs.changes.outputs.changed == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dev/jdk/runtime-dist
+          key: jdk-runtime-${{ steps.xcode.outputs.version }}-${{ steps.pin.outputs.hash }}-${{ hashFiles('dev/jdk/build-runtime.sh') }}
+
+      - name: Install autoconf (Homebrew; cache miss only)
+        if: needs.changes.outputs.changed == 'true' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install autoconf
+
+      - name: Set up Zulu 21 (arm64)
+        # the boot JDK OpenJDK's build needs
+        if: needs.changes.outputs.changed == 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: zulu
+          java-version: '21'
+          architecture: aarch64
+
+      - name: Build the runtime (dev/jdk/build-runtime.sh; cache miss only)
+        if: needs.changes.outputs.changed == 'true' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+          bash dev/jdk/build-runtime.sh
+
+      - name: The runtime is the pinned source build
+        # a restored cache is checked like a fresh build
+        if: needs.changes.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          cat dev/jdk/runtime-dist/PROVENANCE.txt
+          version="$(awk '$1 == "openjdk" {print $2}' dev/deps/deps.lock)"
+          grep -qxF "$(grep '^openjdk ' dev/deps/deps.lock)" dev/jdk/runtime-dist/PROVENANCE.txt
+          java_version="$(dev/jdk/runtime-dist/runtime/bin/java -version 2>&1)"
+          printf '%s\n' "$java_version" >&2
+          grep -qF "version \"$version\"" <<<"$java_version"
+          properties="$(dev/jdk/runtime-dist/runtime/bin/java -XshowSettings:properties -version 2>&1)"
+          grep -q 'java.vendor = macTAK' <<<"$properties"
+
+      - name: "Keep the runtime for #388's bundle job"
+        if: needs.changes.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jdk-runtime-macos-arm64
+          path: dev/jdk/runtime-dist/
+          retention-days: 7
+          if-no-files-found: error
+
   angle-source:
     name: ANGLE from source (macOS arm64)
     # #220: the ANGLE pair the dev Mac runs, built in CI. build-angle.sh

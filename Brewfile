@@ -14,6 +14,7 @@ brew "cmake"
 brew "ninja"
 brew "meson"             # dev/deps: glib's build
 brew "pkgconf"           # dev/deps, fetch-curl.sh, fetch-ngtcp2.sh
+brew "autoconf"          # dev/jdk/build-runtime.sh: OpenJDK's configure (#388)
 brew "swig"              # GDAL's Java bindings (dev/g2/fetch-gdal-java.sh)
 brew "googletest"        # the engine's GTest canary and dev/g1/jni-tests
 brew "openssl@3"         # its CLI makes the TLS tests' throwaway PKI; nothing links it

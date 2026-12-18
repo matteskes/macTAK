@@ -10,6 +10,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- macTAK builds its own Java runtime (#388, first part): OpenJDK 21.0.13.1
+  from the `jdk-21.0.13.1-ga` tag, pinned in `dev/deps/deps.lock` (so the
+  CVE watch covers it) and built by `make jdk-runtime`
+  (`dev/jdk/build-runtime.sh`), then trimmed with jlink to the 15 modules
+  the engine needs: 84 MB, vendor "macTAK", linking only macOS, needing
+  macOS 11.0. The script fails if the runtime isn't the pinned version,
+  lacks a module, or links or needs anything outside that. CI builds it on
+  a cache miss (`jdk-runtime` job) and checks a cached one the same way.
+  Building it needs Homebrew's autoconf, now in the Brewfile, and Xcode's
+  Metal Toolchain. The app doesn't ship it yet.
+
 - When no JDK 21 for Apple silicon is installed, the app says so (#388):
   a "macTAK needs Java 21" panel in place of the map, with links to
   Eclipse Temurin 21 and Azul Zulu 21 and a Quit button, instead of the

@@ -52,3 +52,7 @@ libxml2          2.15.4   98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff4
 abseil           20260817.0  f7e05179df39c45434cad433f5783840bb3788ef322976f9138bc6b72b3a107d  https://github.com/abseil/abseil-cpp/releases/download/20260817.0/abseil-cpp-20260817.0.tar.gz  self  abseil:common_libraries  115295  Abseil
 protobuf         37.0     d754516f16e6b7ebe8a7bb7584e58660732cfff9e26a06d559153d72ed52467d  https://github.com/protocolbuffers/protobuf/releases/download/v37.0/protobuf-37.0.tar.gz  self  google:protobuf  391960  protobuf
 nlohmann-json    3.12.0   42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa  https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz  gpg  nlohmann:json  11152  nlohmann
+
+# issue #388: the Java runtime MacTAK.app ships; built by dev/jdk/build-runtime.sh,
+# not by build-deps.sh (the tag archive has no published sha256: verify self)
+openjdk          21.0.13.1  222ab0f4f790dc93fc244eca0bafaa60976154141cc77ccbd83e5012c6ce8b8d  https://github.com/openjdk/jdk21u/archive/refs/tags/jdk-21.0.13.1-ga.tar.gz  self  oracle:openjdk  369281  OpenJDK

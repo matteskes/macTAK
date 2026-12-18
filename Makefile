@@ -1,4 +1,4 @@
-.PHONY: help hooks deps check-deps check-runtime test-app-bundle kernel-jars build build-angle angle angle-from-source check-angle-patches gdal-java test-gdal-projection gen-gles-shim check-gen-gles-shim check-transplants check-ots-profiles test test-kernel test-cot-golden test-coord-golden test-rab-golden test-symbol-golden test-jni test-roundtrip test-tls test-tls-floor test-gdal-network test-commo-https test-mp-server test-quic test-render test-render-resize build-window-host test-render-window smoke-window test-shell exit-run g3-exit-servers g3-exit clean-vm-launch app test-app test-app-comms lint docs-site clean
+.PHONY: help hooks deps jdk-runtime check-deps check-runtime test-app-bundle kernel-jars build build-angle angle angle-from-source check-angle-patches gdal-java test-gdal-projection gen-gles-shim check-gen-gles-shim check-transplants check-ots-profiles test test-kernel test-cot-golden test-coord-golden test-rab-golden test-symbol-golden test-jni test-roundtrip test-tls test-tls-floor test-gdal-network test-commo-https test-mp-server test-quic test-render test-render-resize build-window-host test-render-window smoke-window test-shell exit-run g3-exit-servers g3-exit clean-vm-launch app test-app test-app-comms lint docs-site clean
 
 # The android.opengl.GLES20/30 runtime is GENERATED (dev/g2/gen-gles-shim.py):
 # two Java classes, the JNI bodies and the stub-mode libGLESv2. Edit the
@@ -89,6 +89,10 @@ test-gdal-projection:
 
 deps:
 	bash dev/deps/build-deps.sh
+
+# #388: the Java runtime MacTAK.app ships, OpenJDK built from the deps.lock pin
+jdk-runtime:
+	bash dev/jdk/build-runtime.sh
 
 check-deps:
 	bash dev/deps/check.sh

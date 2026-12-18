@@ -44,5 +44,9 @@ hs_err_pid*.log
 /dev/deps/build/
 /dev/deps/dist/
 
+# OpenJDK source build and the trimmed runtime (dev/jdk/build-runtime.sh)
+/dev/jdk/build/
+/dev/jdk/runtime-dist/
+
 # c-review security audit output (Trail of Bits c-review plugin)
 /.c-review-results/

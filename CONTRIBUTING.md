@@ -54,6 +54,12 @@ make hooks                       # install the pre-commit gate (core.hooksPath .
   and the takkernel Gradle build (8.13). `brew install --cask zulu@21`;
   any JDK 21 arm64 works. `dev/jdk.sh` finds it and checks its version;
   `MACTAK_JDK21_HOME` picks a specific one.
+- **The Java runtime the app will ship** (#388) is OpenJDK built from the
+  pin in `dev/deps/deps.lock` by `make jdk-runtime`
+  (`dev/jdk/build-runtime.sh`), trimmed with jlink. It builds with the
+  JDK 21 above, Homebrew's `autoconf` and Xcode's Metal Toolchain
+  (`xcodebuild -downloadComponent MetalToolchain`), in about 2 minutes
+  on an 18-core Mac.
 - **`src/` is populated by you, never committed** (gitignored): the
   read-only upstream pin is `TAK-Product-Center/atak-civ` @
   `9f6893dd657feacc35ec5de03dad721c2e44170e` (5.5.1.10), a sparse checkout
