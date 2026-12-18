@@ -12,7 +12,6 @@ final class EngineHost: ObservableObject {
     enum State: Equatable {
         case idle, starting, running
         case failed(String)
-        case needsJDK(String)
     }
 
     @Published private(set) var state: State = .idle
@@ -89,9 +88,6 @@ final class EngineHost: ObservableObject {
             self.view = view
             watchOcclusion(of: view.window)
             startPolling()
-        } catch let error as JavaBoot.NoJDK {
-            fputs("macTAK: the map didn't start: \(error)\n", stderr)
-            state = .needsJDK(error.detail)
         } catch {
             fputs("macTAK: the map didn't start: \(error)\n", stderr)
             state = .failed("\(error)")

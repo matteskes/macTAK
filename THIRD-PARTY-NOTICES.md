@@ -9193,7 +9193,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 - SPDX / terms: GPL-2.0-only WITH Classpath-exception-2.0
 - Origin: https://github.com/openjdk/jdk21u/archive/refs/tags/jdk-21.0.13.1-ga.tar.gz
-- Shipped as: build-only for now: dev/jdk/runtime-dist (bundled in #388's second PR)
+- Shipped as: Contents/runtime/Contents/Home (jlink image; its legal/ notices inside)
 - Note: built by dev/jdk/build-runtime.sh from the deps.lock-pinned tag archive and trimmed with jlink; its own legal/ notices travel with it
 
 ```text

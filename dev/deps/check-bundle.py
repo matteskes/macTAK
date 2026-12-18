@@ -11,7 +11,10 @@ Fails when a Mach-O file:
     rpaths don't resolve to a file inside DIR. Each file is checked with its
     own rpaths alone: the engine libraries are dlopen'ed by the JVM, and get
     no help from an executable's. An @executable_path rpath counts only in
-    an executable, where it is the file's own directory.
+    an executable, where it is the file's own directory. In the bundled Java
+    runtime (any directory ending in `Contents/runtime/Contents/Home`),
+    `@rpath/libjvm.dylib` also resolves to that home's
+    `lib/server/libjvm.dylib`, which libjli loads first (#388).
 
 Warns (never fails) on any Mach-O file, including one stored inside a
 .jar, whose minos is newer than macOS 27.0, macTAK's floor (issue #386).
@@ -31,6 +34,7 @@ FAT_MAGIC = b"\xca\xfe\xba\xbe"
 # class file's version (minor, major) is at least 45.
 MAX_FAT_ARCHS = 30
 FLOOR = (27, 0)   # macTAK's oldest supported macOS
+RUNTIME_HOME = os.sep + "Contents/runtime/Contents/Home"
 
 
 def is_macho_head(head):
@@ -137,6 +141,12 @@ def main(argv):
                 continue
             if name.startswith("@rpath/"):
                 candidates = [os.path.join(rp, name[len("@rpath/"):]) for rp in expanded]
+                # libjli loads libjvm before the runtime's rpaths resolve, so
+                # @rpath/libjvm.dylib also means the bundled home's
+                # lib/server/libjvm.dylib (#388).
+                if name == "@rpath/libjvm.dylib" and RUNTIME_HOME + os.sep in path:
+                    candidates.append(os.path.join(
+                        path[:path.index(RUNTIME_HOME) + len(RUNTIME_HOME)], "lib", "server", "libjvm.dylib"))
             elif name.startswith("@loader_path/"):
                 candidates = [os.path.join(here, name[len("@loader_path/"):])]
             else:

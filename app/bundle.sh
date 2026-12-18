@@ -10,6 +10,8 @@
 #                                      GDAL/PROJ/libspatialite and the
 #                                      Homebrew libraries they link, all
 #                                      @rpath-relative (dev/deps/stage-runtime.py)
+#   Contents/runtime/Contents/Home     the Java 21 runtime the app starts: macTAK's OpenJDK build,
+#                                      trimmed with jlink (dev/jdk/build-runtime.sh, #388)
 #   Contents/Resources/engine/
 #     java/classes/                    the render-side classes (env.sh's javac pass)
 #     java/*.jar                       gdal.jar, the takkernel jars, slf4j-simple
@@ -27,8 +29,7 @@
 # The natives load nothing from the build machine (issue #152):
 # dev/deps/check-bundle.py checks every Mach-O file, and the build fails
 # unless it passes. Still to come before the bundle is distributable (G5):
-# it starts the JDK 21 that /usr/libexec/java_home finds, and it is ad-hoc
-# signed, like the dylibs it carries.
+# it is ad-hoc signed, like the dylibs it carries.
 #
 # Usage: app/bundle.sh [--basemap FILE] [--elevation PATH] (each repeatable)
 #   With neither, the map opens on the G2 exit run's NAIP imagery and 3DEP
@@ -36,12 +37,13 @@
 #   Vector overlays aren't bundled: the app imports them into its ATAK
 #   directory's overlays/, as 5.5 does (G4.1a; dev/g4/NOTES.md).
 # Prereqs: as dev/g2/shell/run.sh (an ANGLE engine build, the kernel jars,
-#   `make gdal-java`).
+#   `make gdal-java`, `make jdk-runtime`).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # <repo>/app
 REPO="$(cd "$HERE/.." && pwd)"
 APP_OUT="$REPO/build/MacTAK.app"
+JAVA_RUNTIME="${MACTAK_JDK_DIST:-$REPO/dev/jdk/runtime-dist}"
 
 basemaps=() elevations=()
 while [[ $# -gt 0 ]]; do
@@ -70,6 +72,11 @@ fi
 # shellcheck source=SCRIPTDIR/../dev/g2/render/env.sh
 source "$REPO/dev/g2/render/env.sh"
 
+[[ -x "$JAVA_RUNTIME/runtime/bin/java" ]] \
+  || { echo "bundle.sh: no Java runtime at $JAVA_RUNTIME/runtime — run: make jdk-runtime" >&2; exit 1; }
+grep -qxF "$(grep '^openjdk ' "$REPO/dev/deps/deps.lock")" "$JAVA_RUNTIME/PROVENANCE.txt" \
+  || { echo "bundle.sh: $JAVA_RUNTIME isn't the openjdk build deps.lock pins — run: make jdk-runtime" >&2; exit 1; }
+
 swift build -c release --package-path "$HERE" --product MacTAK
 BIN_DIR="$(swift build -c release --package-path "$HERE" --show-bin-path)"
 
@@ -88,6 +95,24 @@ for jar in "${cp_entries[@]}"; do
   cp "$jar" "$ENGINE/java/"
   jars+=("java/$(basename "$jar")")
 done
+# #388: the runtime holds only the modules jlink was given; a jar that starts
+# needing another module must fail here, not on a user's Mac.
+needed="$("$JDK/bin/jdeps" --print-module-deps --ignore-missing-deps --multi-release 21 \
+  --class-path "$CP" "$OUT" "${cp_entries[@]}")" \
+  || { echo "bundle.sh: jdeps failed" >&2; exit 1; }
+# jdeps prints warnings (android-port's split java.awt.font package) on
+# stdout before the list: the list is its last line, module names only.
+needed="$(tail -n 1 <<<"$needed")"
+[[ "$needed" =~ ^[a-z][a-z0-9.]*(,[a-z][a-z0-9.]*)*$ ]] \
+  || { echo "bundle.sh: jdeps printed no module list (last line: $needed)" >&2; exit 1; }
+have="$("$JAVA_RUNTIME/runtime/bin/java" --list-modules | sed 's/@.*//')"
+missing=()
+IFS=',' read -r -a needed_modules <<<"$needed"
+for m in "${needed_modules[@]}"; do
+  grep -qx "$m" <<<"$have" || missing+=("$m")
+done
+(( ${#missing[@]} == 0 )) \
+  || { echo "bundle.sh: the Java runtime lacks module(s) the engine needs: ${missing[*]} (dev/jdk/build-runtime.sh MODULES)" >&2; exit 1; }
 # The natives and everything they load, relinked to find each other in
 # Frameworks. commo goes in when it's built (dev/g1/build-commo.sh).
 roots=("$DIST/libtakengine.dylib" "$DIST/libtakenginejni.dylib" "$DIST/libEGL.dylib" "$DIST/libGLESv2.dylib"
@@ -118,6 +143,12 @@ cp "$HERE/Resources/egm96-15.grid" "$CONTENTS/Resources/egm96-15.grid"
 cp "$HERE/Resources/wmm_cof" "$CONTENTS/Resources/wmm_cof"
 # the app icon (Finder, Dock, About): Info.plist's CFBundleIconFile
 cp "$HERE/Resources/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+
+# the Java runtime the app starts (#388). PROVENANCE.txt goes beside the data,
+# not inside runtime/: codesign treats that tree as code.
+mkdir -p "$CONTENTS/runtime/Contents"
+cp -R "$JAVA_RUNTIME/runtime" "$CONTENTS/runtime/Contents/Home"
+cp "$JAVA_RUNTIME/PROVENANCE.txt" "$ENGINE/JAVA-RUNTIME-PROVENANCE.txt"
 
 # Third-party notices, every component's license text and the GPL-3.0
 # source offer (docs/license-audit.md): a pure function of licenses/,

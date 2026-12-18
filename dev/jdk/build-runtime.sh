@@ -94,16 +94,23 @@ JDK="$SRC/build/mactak/images/jdk"
 log "trimming with jlink"
 rm -rf "$DIST"
 mkdir -p "$DIST"
-"$JDK/bin/jlink" --add-modules "$MODULES" --strip-debug --no-header-files --no-man-pages --output "$DIST/runtime"
+# jlink's release file keeps only JAVA_VERSION and MODULES; the app accepts only a home
+# whose release file says OS_ARCH="aarch64" (jni_boot.c), so the keys the full image has are added back.
+"$JDK/bin/jlink" --add-modules "$MODULES" --strip-debug --no-header-files --no-man-pages \
+  --release-info 'add:IMPLEMENTOR="macTAK":OS_ARCH="aarch64":OS_NAME="Darwin"' \
+  --output "$DIST/runtime"
 
-# the runtime is the pinned version, carries both JVM libraries, has every
-# module we asked for, and links nothing outside the system
+# the runtime is the pinned version, its release file says OS_ARCH="aarch64",
+# it carries both JVM libraries, has every module we asked for, and links
+# nothing outside the system
 read -r version _ <<<"$(pin openjdk)"
 if ! runtime_version="$("$DIST/runtime/bin/java" -version 2>&1)"; then
   die "the trimmed runtime's java will not run: $runtime_version"
 fi
 grep -qF "version \"$version\"" <<<"$runtime_version" ||
   die "the trimmed runtime is not OpenJDK $version"
+grep -qxF 'OS_ARCH="aarch64"' "$DIST/runtime/release" ||
+  die "the runtime's release file doesn't say OS_ARCH=\"aarch64\": the app would reject it"
 for lib in lib/libjli.dylib lib/server/libjvm.dylib; do
   [[ -f "$DIST/runtime/$lib" ]] || die "the trimmed runtime is missing $lib"
 done

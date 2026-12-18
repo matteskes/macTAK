@@ -235,7 +235,8 @@ jobs:
     # jlink. Cached on the openjdk pin line, the script and the
     # Xcode version: a hit restores the ~84 MB runtime, a miss builds it
     # (~2 min on the dev Mac's 18 cores, more on a 3-CPU runner).
-    # Nothing consumes it yet; #388's second PR bundles it.
+    # CI doesn't build the app (macOS 27 SDK): `make app` stages this runtime
+    # on a dev Mac, and this job keeps it as an artifact.
     needs: changes
     runs-on: macos-26
     timeout-minutes: 90
@@ -300,7 +301,7 @@ jobs:
           properties="$(dev/jdk/runtime-dist/runtime/bin/java -XshowSettings:properties -version 2>&1)"
           grep -q 'java.vendor = macTAK' <<<"$properties"
 
-      - name: "Keep the runtime for #388's bundle job"
+      - name: Keep the runtime as an artifact
         if: needs.changes.outputs.changed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

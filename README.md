@@ -41,19 +41,10 @@ The CoT model, coordinates, range and bearing and the 2525 mapping are Swift por
 
 ## Running macTAK
 
-`MacTAK.app` needs macOS 27 on Apple silicon and a **JDK 21 for Apple silicon**
-(arm64, also called aarch64), installed before you open it. macTAK doesn't
-ship a Java runtime: it starts the JDK 21 that `/usr/libexec/java_home`
-finds, and only an arm64 JDK whose version is 21.x. Without one, the app
-shows what to install instead of the map. Any vendor's JDK 21 should work:
-
-- [Eclipse Temurin 21](https://adoptium.net/temurin/releases/?os=mac&arch=aarch64&package=jdk&version=21)
-- [Azul Zulu 21](https://www.azul.com/downloads/?version=java-21-lts&os=macos&architecture=arm-64-bit&package=jdk)
-  (or `brew install --cask zulu@21`)
-
-Tested so far (arm64): Azul Zulu 21.0.13, and Eclipse Temurin 21.0.13.1 in
-`~/Library/Java/JavaVirtualMachines` on a clean Mac (`make clean-vm-launch`).
-Quit and reopen macTAK after installing a JDK.
+`MacTAK.app` needs macOS 27 on Apple silicon. It carries its own Java 21
+runtime (macTAK's OpenJDK 21.0.13.1 build, in `Contents/runtime`), so
+nothing else needs installing; a JDK installed on the Mac isn't used.
+Tested on a clean Mac with no JDK (`make clean-vm-launch`).
 
 ## Getting started
 

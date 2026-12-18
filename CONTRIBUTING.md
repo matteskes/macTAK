@@ -53,7 +53,9 @@ make hooks                       # install the pre-commit gate (core.hooksPath .
   `JNI_CreateJavaVM`), the `javac` for macTAK's own Java (`--release 21`)
   and the takkernel Gradle build (8.13). `brew install --cask zulu@21`;
   any JDK 21 arm64 works. `dev/jdk.sh` finds it and checks its version;
-  `MACTAK_JDK21_HOME` picks a specific one.
+  `MACTAK_JDK21_HOME` picks a specific one. The app itself doesn't use
+  it: `make app` bundles the runtime from `make jdk-runtime`, and
+  `MACTAK_JAVA_HOME` points a built app at another JDK 21 for testing.
 - **The Java runtime the app will ship** (#388) is OpenJDK built from the
   pin in `dev/deps/deps.lock` by `make jdk-runtime`
   (`dev/jdk/build-runtime.sh`), trimmed with jlink. It builds with the

@@ -3,29 +3,26 @@
 # the app bundle on a macOS VM that has never built macTAK, has no JDK and no
 # Homebrew, started from a snapshot so every run begins the same way.
 #
-#   1. preflight: the bundle stages a basemap, the pinned JDK 21 tarball is
-#      here and matches its sha256, OpenTAKServer is ready
+#   1. preflight: the bundle stages a basemap, OpenTAKServer is ready
 #      (dev/g3/exit/servers.sh preflight)
 #   2. the VM is reverted to its clean snapshot and started; the check fails
 #      if a JDK 21 is found there or macTAK is already installed, and makes
 #      /opt/homebrew unreadable if the snapshot has one
 #   3. the bundle is copied to ~/Applications and its signature verified
-#   4. without a JDK (#388): the window shows the "macTAK needs Java 21"
-#      panel and the app logs why the map didn't start
-#   5. the pinned Temurin JDK 21 is installed in ~/Library/Java (a user
-#      install, as the docs describe) and java_home finds it
-#   6. with the JDK, under DYLD_PRINT_LIBRARIES: the engine attaches the
-#      bundled basemap and elevation, the map area of the screen is imagery
-#      (not black, not one colour), and every image dyld loaded came from
-#      Contents/Frameworks, the app's binary, the JDK, /usr/lib or /System
-#   7. --check-comms-runtime and --check-symbols pass in the VM
-#   8. commo: the VM's copy enrols with OpenTAKServer and meets a copy on
+#   4. with no JDK installed, under DYLD_PRINT_LIBRARIES: the engine
+#      attaches the bundled basemap and elevation, the map area of the
+#      screen is imagery (not black, not one colour), and every image dyld
+#      loaded came from Contents/Frameworks, the app's binary, the app's
+#      Java runtime (Contents/runtime/Contents/Home), /usr/lib or /System,
+#      and libjvm came from the app's runtime
+#   5. --check-comms-runtime and --check-symbols pass in the VM
+#   6. commo: the VM's copy enrols with OpenTAKServer and meets a copy on
 #      this Mac through it (G3 exit scripts, mesh off). OpenTAKServer
 #      publishes on 127.0.0.1 only, so a relay container
 #      (dev/clean-vm/relay-nginx.conf) publishes its three ports on this
 #      Mac's address on the VM's network, and nowhere else. If macOS asks
 #      whether macTAK may find devices on local networks, the check allows it.
-#   9. tidy-up: both copies quit, this Mac's copy removes what it enrolled,
+#   7. tidy-up: both copies quit, this Mac's copy removes what it enrolled,
 #      the relay is removed, and the VM is reverted to its snapshot (the VM's
 #      copy's Keychain items go with it). MACTAK_CLEAN_VM_KEEP=1 leaves the
 #      VM running as the run left it.
@@ -54,16 +51,10 @@ snapshot="${MACTAK_CLEAN_VM_SNAPSHOT:-clean 27.2.1 (before macTAK, no JDK)}"
 host_ip="${MACTAK_CLEAN_VM_HOST_IP:-192.168.128.1}"
 export DOCKER_HOST="${MACTAK_EXIT_DOCKER_HOST:-unix://$HOME/.vmpal/docker.sock}"
 
-# The JDK the check installs: Temurin 21 for arm64, pinned by its sha256.
-readonly jdk_release=jdk-21.0.13.1+2
-readonly jdk_file=OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz
-readonly jdk_sha256=48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14
-
 readonly suite_vm=mactak-cleanvm-a suite_mac=mactak-cleanvm-b
 readonly ots_container=mactak-exit-ots ots_network=mactak-exit-ots_default
 readonly relay=mactak-cleanvm-relay
 readonly in_vm=mactak-check            # the check's folder in the VM's home
-readonly panel_timeout=45000           # ms, for the Java 21 panel
 readonly map_timeout=90                # s, for the engine to attach its data
 readonly settle=8                      # s after that, for the imagery to load
 readonly report_timeout=120            # s, both commo reports
@@ -185,11 +176,6 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 sys.exit(0 if d.get("basemaps") and d.get("elevations") else 1)
 PY
-if [[ ! -f $cache/$jdk_file ]]; then
-    say "downloading $jdk_file ($jdk_release, adoptium/temurin21-binaries)"
-    gh release download "$jdk_release" --repo adoptium/temurin21-binaries --pattern "$jdk_file" --dir "$cache"
-fi
-echo "$jdk_sha256  $cache/$jdk_file" | shasum -a 256 -c - >/dev/null || fail "$jdk_file doesn't match its pinned sha256"
 bash "$repo/dev/g3/exit/servers.sh" preflight | tee -a "$log"
 password=$(security find-generic-password -s mactak-exit -a exit -w)
 rm -rf "${work:?}"
@@ -219,33 +205,12 @@ vm_sh "tar -xf ~/$in_vm/MacTAK.tar -C ~/Applications && test -d ~/Applications/M
 vm_sh 'codesign --verify --deep --strict ~/Applications/MacTAK.app' || fail "the bundle's signature doesn't verify in the VM"
 say "bundle copied to ~/Applications/MacTAK.app, signature verified"
 
-# 4. without a JDK
-vm_sh "open -n --stdout ~/$in_vm/logs/no-jdk.out --stderr ~/$in_vm/logs/no-jdk.err ~/Applications/MacTAK.app"
-if ! ui wait --text 'macTAK needs Java 21' --timeout "$panel_timeout" >/dev/null; then
-    ui screenshot -o "$work/no-jdk.jpg" >/dev/null || true
-    fail "no \"macTAK needs Java 21\" panel on screen without a JDK (see $work/no-jdk.jpg)"
-fi
-ui screenshot -o "$work/no-jdk.jpg" >/dev/null
-vm_sh "grep -F 'no arm64 JDK 21 found' ~/$in_vm/logs/no-jdk.err" | tee -a "$log" \
-    || fail "the app didn't log why the map didn't start"
-vm_sh 'pkill -x MacTAK; sleep 2'
-say "without a JDK: the Java 21 panel is on screen and the reason is logged"
-
-# 5. the JDK
-vm_cp "$cache/$jdk_file" "$vm:$in_vm/$jdk_file"
-vm_sh "cd ~/$in_vm && echo '$jdk_sha256  $jdk_file' | shasum -a 256 -c - >/dev/null \
-    && mkdir -p ~/Library/Java/JavaVirtualMachines && tar -xzf $jdk_file -C ~/Library/Java/JavaVirtualMachines" \
-    || fail "couldn't install the JDK in the VM"
-jdk_home=$(vm_sh '/usr/libexec/java_home -F -v 21 -a arm64') || fail "java_home doesn't find the installed JDK"
-[[ $jdk_home == *"/$jdk_release/"* ]] || fail "java_home found $jdk_home, not $jdk_release"
-say "JDK: $jdk_home"
-
-# 6. with the JDK
-vm_sh "open -n --env DYLD_PRINT_LIBRARIES=1 --stdout ~/$in_vm/logs/jdk.out --stderr ~/$in_vm/logs/jdk.err ~/Applications/MacTAK.app"
-vm_wait_for "\$HOME/$in_vm/logs/jdk.out" "$map_timeout" 'window-app: camera' \
+# 4. the app, on its own Java runtime
+vm_sh "open -n --env DYLD_PRINT_LIBRARIES=1 --stdout ~/$in_vm/logs/app.out --stderr ~/$in_vm/logs/app.err ~/Applications/MacTAK.app"
+vm_wait_for "\$HOME/$in_vm/logs/app.out" "$map_timeout" 'window-app: camera' \
     || fail "the engine didn't start the map in ${map_timeout} s (see $work/vm-logs)"
-vm_sh "grep -E 'window-app: (basemap|elevation) ' ~/$in_vm/logs/jdk.out" | tee -a "$log"
-[[ $(vm_sh "grep -cE 'window-app: (basemap .* cov |elevation .* attached)' ~/$in_vm/logs/jdk.out") == 2 ]] \
+vm_sh "grep -E 'window-app: (basemap|elevation) ' ~/$in_vm/logs/app.out" | tee -a "$log"
+[[ $(vm_sh "grep -cE 'window-app: (basemap .* cov |elevation .* attached)' ~/$in_vm/logs/app.out") == 2 ]] \
     || fail "the engine didn't attach the bundled basemap and elevation"
 sleep "$settle"
 allow_local_network
@@ -275,12 +240,12 @@ ok = black < 0.2 and colours >= 500
 print(f"[clean-vm] map area: {len(samples)} samples, {black:.1%} black, {colours} colours: {'imagery' if ok else 'NOT imagery'}")
 sys.exit(0 if ok else 1)
 PY
-vm_cp "$vm:$in_vm/logs/jdk.err" "$work/dyld.txt"
+vm_cp "$vm:$in_vm/logs/app.err" "$work/dyld.txt"
 # shellcheck disable=SC2016 # the VM's $HOME, expanded in the VM
 vm_home=$(vm_sh 'echo $HOME')
-python3 -I - "$work/dyld.txt" "$vm_home/Applications/MacTAK.app" "$jdk_home" <<'PY' | tee -a "$log" || fail "dyld loaded an image from outside the app, the JDK and the system"
+python3 -I - "$work/dyld.txt" "$vm_home/Applications/MacTAK.app" "$vm_home/Applications/MacTAK.app/Contents/runtime/Contents/Home" <<'PY' | tee -a "$log" || fail "dyld loaded an image from outside the app and the system"
 import re, sys
-log, app, jdk = sys.argv[1:4]
+log, app, runtime = sys.argv[1:4]
 images = set()
 for line in open(log, errors="replace"):
     m = re.match(r"^dyld\[\d+\]: (?:<[0-9A-F-]+> )?(/.*)$", line.rstrip("\n"))
@@ -288,27 +253,30 @@ for line in open(log, errors="replace"):
         images.add(m.group(1))
 frameworks = {p for p in images if p.startswith(f"{app}/Contents/Frameworks/")}
 binary = {p for p in images if p == f"{app}/Contents/MacOS/MacTAK"}
-from_jdk = {p for p in images if p.startswith(jdk.rstrip("/") + "/")}
+from_runtime = {p for p in images if p.startswith(runtime.rstrip("/") + "/")}
 system = {p for p in images if p.startswith(("/usr/lib/", "/System/"))}
-other = sorted(images - frameworks - binary - from_jdk - system)
+other = sorted(images - frameworks - binary - from_runtime - system)
 print(f"[clean-vm] dyld: {len(images)} images: {len(frameworks)} from Contents/Frameworks, "
-      f"{len(binary)} the app's binary, {len(from_jdk)} from the JDK, {len(system)} from /usr/lib or /System, "
-      f"{len(other)} from anywhere else")
+      f"{len(binary)} the app's binary, {len(from_runtime)} from the app's Java runtime, "
+      f"{len(system)} from /usr/lib or /System, {len(other)} from anywhere else")
 for p in other:
     print(f"[clean-vm]   outside: {p}")
-sys.exit(0 if images and frameworks and binary and not other else 1)
+libjvm = any(p.endswith("/lib/server/libjvm.dylib") for p in from_runtime)
+if not libjvm:
+    print("[clean-vm]   libjvm didn't load from the app's runtime")
+sys.exit(0 if images and frameworks and binary and not other and libjvm else 1)
 PY
 vm_sh 'pkill -x MacTAK; sleep 2'
-say "with the JDK: the bundled imagery is on screen, every library is the app's own or the system's"
+say "on its own Java runtime: the bundled imagery is on screen, every library is the app's own or the system's"
 
-# 7. the runtime checks
+# 5. the runtime checks
 for check in --check-comms-runtime --check-symbols; do
     vm_sh "\$HOME/Applications/MacTAK.app/Contents/MacOS/MacTAK $check > ~/$in_vm/logs/$check.txt 2>&1" \
         || fail "MacTAK $check failed in the VM (see $work/vm-logs/$check.txt)"
 done
 say "--check-comms-runtime and --check-symbols pass in the VM"
 
-# 8. commo, through OpenTAKServer
+# 6. commo, through OpenTAKServer
 docker create --name "$relay" --network "$ots_network" \
     -p "$host_ip:8089:8089" -p "$host_ip:8443:8443" -p "$host_ip:8446:8446" \
     "$(docker inspect -f '{{.Config.Image}}' mactak-exit-ots-nginx)" >/dev/null
@@ -397,7 +365,7 @@ if problems:
 PY
 say "commo: the VM's copy and this Mac's met through OpenTAKServer"
 
-# 9. tidy-up
+# 7. tidy-up
 stop_mac_copy
 vm_sh 'pkill -x MacTAK; sleep 2' || true
 cleanup_mac_copy
