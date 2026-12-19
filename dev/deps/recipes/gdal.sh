@@ -14,6 +14,7 @@ build_gdal() {
   log "GDAL $(pin gdal | cut -d' ' -f1): the allowlisted drivers only, no curl"
   src="$(fetch gdal)"
   cmake -S "$src" -B "$WORK/gdal" "${CMAKE_COMMON[@]}" \
+    -DCMAKE_INSTALL_PREFIX="$(neutral gdal)" \
     -DGDAL_USE_EXTERNAL_LIBS=OFF \
     -DGDAL_USE_INTERNAL_LIBS=ON \
     -DGDAL_USE_SQLITE3=ON \
@@ -23,7 +24,7 @@ build_gdal() {
     -DOPENJPEG_INCLUDE_DIR="$DIST/include/openjpeg-2.5" \
     -DOPENJPEG_LIBRARY="$DIST/lib/libopenjp2.dylib" \
     -DGDAL_USE_LIBKML=ON \
-    -DCMAKE_CXX_FLAGS="-isystem $BOOST_HEADERS" \
+    -DCMAKE_CXX_FLAGS="$PREFIX_MAP -isystem $BOOST_HEADERS" \
     -DGDAL_USE_EXPAT=ON \
     -DGDAL_USE_ICONV=ON \
     -DGDAL_BUILD_OPTIONAL_DRIVERS=OFF \
@@ -52,5 +53,8 @@ build_gdal() {
     > "$WORK/gdal-configure.log" 2>&1 || { tail -40 "$WORK/gdal-configure.log" >&2; die "GDAL configure failed"; }
   cmake --build "$WORK/gdal" -j "$JOBS" > "$WORK/gdal-build.log" 2>&1 \
     || { tail -40 "$WORK/gdal-build.log" >&2; die "GDAL build failed"; }
-  cmake --install "$WORK/gdal" > /dev/null
+  # configured on the neutral prefix, so GDAL's compiled-in data, plugin and
+  # gdalrc folders lead nowhere (#408); installed into dist
+  cmake --install "$WORK/gdal" --prefix "$DIST" > /dev/null
+  undo_neutral gdal
 }

@@ -8,8 +8,10 @@ build_libxml2() {
   log "libxml2 $(pin libxml2 | cut -d' ' -f1): commo's CoT parser"
   local src
   src="$(fetch libxml2)"
+  # the default XML catalog leads nowhere, not into dist (#408)
   cmake_build libxml2 "$src" \
     -DBUILD_SHARED_LIBS=ON \
+    -DCMAKE_INSTALL_SYSCONFDIR="$(neutral libxml2)/etc" \
     -DLIBXML2_WITH_PYTHON=OFF \
     -DLIBXML2_WITH_READLINE=OFF \
     -DLIBXML2_WITH_ICU=OFF \

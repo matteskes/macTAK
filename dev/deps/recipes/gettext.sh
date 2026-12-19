@@ -13,7 +13,7 @@ build_gettext() {
   src="$(fetch gettext)"
   (
     cd "$src/gettext-runtime" || exit
-    ./configure --prefix="$DIST" --disable-static --disable-java --disable-csharp \
+    ./configure --prefix="$(neutral gettext)" --disable-static --disable-java --disable-csharp \
       --disable-c++ --disable-libasprintf --with-included-libintl --without-libiconv-prefix \
       > "$WORK/gettext-configure.log" 2>&1 \
       || { tail -30 "$WORK/gettext-configure.log" >&2; die "gettext configure failed"; }
@@ -21,8 +21,11 @@ build_gettext() {
     # gnulib-lib is for gettext's programs, which macTAK doesn't build
     make -C intl -j "$JOBS" > "$WORK/gettext-build.log" 2>&1 \
       || { tail -30 "$WORK/gettext-build.log" >&2; die "gettext build failed"; }
-    make -C intl install > /dev/null
+    make -C intl install DESTDIR="$WORK/gettext-stage" > /dev/null
   )
+  # configured on the neutral prefix, so libintl's LOCALEDIR leads nowhere
+  # (#408); moved into dist
+  stage_into_dist gettext "$WORK/gettext-stage"
   # libtool records the absolute install path; make it @rpath like the rest
   rpath_ids "$DIST"/lib/libintl*.dylib
   # NLS off would build libintl and then skip installing it: fail here, not

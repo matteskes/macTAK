@@ -11,6 +11,10 @@ build_openssl() {
   src="$(fetch openssl)"
   (
     cd "$src" || exit
+    # OpenSSL compiles with source-relative paths already, and records its
+    # flags in libcrypto (OpenSSL_version): build-deps.sh's CPPFLAGS, which
+    # names the build folder, stays out (#408)
+    unset CPPFLAGS
     ./Configure darwin64-arm64-cc enable-ec_nistp_64_gcc_128 shared no-ssl3 no-ssl3-method no-zlib no-apps no-docs no-tests \
       --prefix="$DIST" --libdir=lib --openssldir=/var/empty/mactak-openssl \
       > "$WORK/openssl-configure.log" 2>&1 \

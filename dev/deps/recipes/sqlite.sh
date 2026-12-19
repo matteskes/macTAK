@@ -14,7 +14,7 @@ build_sqlite() {
   src="$(fetch sqlite)"
   (
     cd "$src"
-    CPPFLAGS="-DSQLITE_ENABLE_API_ARMOR=1" ./configure --prefix="$DIST" \
+    CPPFLAGS="$PREFIX_MAP -DSQLITE_ENABLE_API_ARMOR=1" ./configure --prefix="$DIST" \
       --disable-static --disable-static-shell --disable-readline \
       --disable-load-extension --disable-math --disable-json \
       --rtree --column-metadata \

@@ -44,13 +44,13 @@ build (#151; CONTRIBUTING.md, "Moving a Homebrew pin").
 | Library | Built with | Left out |
 |---|---|---|
 | OpenSSL | libssl, libcrypto and the legacy provider (`ossl-modules/legacy.dylib`, for RC2 and 3DES in PKCS#12 files); config, provider and engine folders compiled in as a folder under `/var/empty`, which only root can write | the `openssl` tool, docs, tests, zlib, SSLv3 |
-| libxml2 | the legacy API, as Homebrew's, and macOS's iconv and zlib | Python, readline, ICU, modules, HTTP, the `xmllint` tools, tests, docs |
+| libxml2 | the legacy API, as Homebrew's, and macOS's iconv and zlib; its default XML catalog under `/var/empty` | Python, readline, ICU, modules, HTTP, the `xmllint` tools, tests, docs |
 | abseil | static, position-independent archives, C++17; linked into `libcommoncommo.dylib` only, with protobuf-lite, so no abseil dylib ships and the process has one copy (#401) | tests and test helpers |
 | protobuf | libprotobuf-lite (commo's runtime), static inside `libcommoncommo.dylib` with utf8_range, and protoc, which generates commo's C++ at build time and never ships | zlib, tests, conformance, examples |
 | nlohmann-json | `json.hpp` and `json_fwd.hpp`, for the engine's tinygltf; nothing is built | everything else in the tarball |
-| gettext | libintl only, from `gettext-runtime/intl`, with NLS on (with it off, gettext installs no libintl) | every gettext tool, libasprintf, libtextstyle, Java and C# support, the C++ API |
+| gettext | libintl only, from `gettext-runtime/intl`, with NLS on (with it off, gettext installs no libintl); LOCALEDIR under `/var/empty` | every gettext tool, libasprintf, libtextstyle, Java and C# support, the C++ API |
 | PCRE2 | the 8-bit library with Unicode | JIT, the 16- and 32-bit libraries; `pcre2grep`, `pcre2test` and libpcre2-posix are built but not shipped |
-| glib | glib, gobject, gio, gmodule and gthread on libintl and PCRE2 above, and macOS's libffi, zlib and iconv | NLS (its own translations), introspection data, tests, docs, man pages, dtrace, sysprof; its tools and libgirepository are built but not shipped |
+| glib | glib, gobject, gio, gmodule and gthread on libintl and PCRE2 above, and macOS's libffi, zlib and iconv; its locale, charset-alias and module folders under `/var/empty` | NLS (its own translations), introspection data, tests, docs, man pages, dtrace, sysprof; its tools and libgirepository are built but not shipped |
 | MDB Tools | libmdb on glib above (the engine's Access reader, for FalconView DRW and LPT files) | the `mdb-*` tools, libmdbsql, the ODBC driver, man pages, bash completion |
 | zstd | the library only | legacy (pre-0.8) frame decoding, the `zstd` tool, contrib, tests |
 | xz | liblzma only (0BSD) | the GPL `xz`, `xzdec`, `lzmadec` and `lzmainfo` tools, scripts, NLS, docs |
@@ -61,8 +61,8 @@ build (#151; CONTRIBUTING.md, "Moving a Homebrew pin").
 | sqlite | R-tree (GeoPackage and SpatiaLite indexes), column metadata (GDAL's GeoPackage driver), API armor | FTS3/4/5, Geopoly, session, JSON, math functions, extension loading, readline; the `sqlite3` shell is built for PROJ's build only and not shipped |
 | GEOS | the C and C++ libraries | `geosop`, benchmarks, docs, tests |
 | librttopo | GEOS above | static library |
-| PROJ | libtiff and sqlite above (grid files, `proj.db`) | curl, network grids, apps |
-| GDAL | the allowlisted drivers; internal libtiff, libgeotiff, libjpeg, libpng, giflib, json-c | curl, every other driver and library, GNM, apps, Python |
+| PROJ | libtiff and sqlite above (grid files, `proj.db`); no data folder compiled in (the app sets `PROJ_DATA`) | curl, network grids, apps |
+| GDAL | the allowlisted drivers; internal libtiff, libgeotiff, libjpeg, libpng, giflib, json-c; its data, plugin and config folders under `/var/empty` | curl, every other driver and library, GNM, apps, Python |
 | minizip | zlib 1.4's `contrib/minizip`, through a CMake wrapper (`minizip/CMakeLists.txt`), on macOS's zlib | everything else in zlib's tarball |
 | uriparser | | tests, docs, the `uriparse` tool |
 | freexl | | tests, examples |

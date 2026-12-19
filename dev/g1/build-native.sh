@@ -499,9 +499,12 @@ rm "$WORK/wrapper-CMakeLists.txt.in"
 
 # --- configure + build ---------------------------------------------------
 log "configuring (RelWithDebInfo, arm64, Ninja)"
+# __FILE__ relative to the build folder, not this Mac's path (#408)
 cmake -S "$WORK" -B "$WORK/cmake" -G Ninja \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DCMAKE_OSX_ARCHITECTURES=arm64
+  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_C_FLAGS="-ffile-prefix-map=$WORK=/mactak-engine" \
+  -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$WORK=/mactak-engine"
 
 log "building libtakengine.dylib + test canary (ninja -k 0, -j$JOBS, ~4–5 min clean)"
 # -k 0: one run lists every failing source, not just the first
