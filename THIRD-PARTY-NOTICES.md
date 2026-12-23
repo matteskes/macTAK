@@ -8695,10 +8695,10 @@ Copyright notice:
    END OF TERMS AND CONDITIONS
 ```
 
-## ngtcp2 (static in commo) — 1.26.0
+## ngtcp2 (static in commo) — 1.27.0
 
 - SPDX / terms: MIT
-- Origin: https://github.com/ngtcp2/ngtcp2/releases/download/v1.26.0/ngtcp2-1.26.0.tar.xz
+- Origin: https://github.com/ngtcp2/ngtcp2/releases/download/v1.27.0/ngtcp2-1.27.0.tar.xz
 - Shipped as: static archive inside Contents/Frameworks/libcommoncommo.dylib
 - Note: QUIC transport; built by dev/g1/fetch-ngtcp2.sh
 

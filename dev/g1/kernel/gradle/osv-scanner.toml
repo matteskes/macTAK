@@ -58,6 +58,11 @@ ignoreUntil = 2027-06-16
 reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
 
 [[IgnoredVulns]]
+id = "GHSA-cggx-vw4r-j93f"
+ignoreUntil = 2027-06-16
+reason = "bcprov-jdk18on 1.78.1: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
+
+[[IgnoredVulns]]
 id = "GHSA-ghc9-756g-vrcv"
 ignoreUntil = 2027-06-16
 reason = "json 20220924: ATAK 5.5's pin, shipped for parity; upgrade tracked in issue #399"
