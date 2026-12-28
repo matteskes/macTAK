@@ -4198,3 +4198,34 @@ contains `/Users/`; `make test-app-bundle` passes (36 libraries, all macTAK's
 own builds; 72 Mach-O files load only what the bundle carries or macOS
 provides; both renders and commo ran on the bundle alone); `make test-render`
 passes. The app is 306 MB (310 MB before).
+
+## G1.50 — ngtcp2 1.27.1, Homebrew gdal 3.13.4_2 (2026-12-27, branch `deps/ngtcp2-1.27.1-gdal-3.13.4_2`)
+
+Homebrew's `libngtcp2` moved to 1.27.1, so `brew-pins.py --formula`
+failed every comms build at the old pin: `Homebrew's libngtcp2 is
+1.27.1, dev/g1/fetch-ngtcp2.sh pins 1.27.0`. The native-engine job
+builds commo too, so it failed the same way. Homebrew also rebuilt
+its GDAL bottle (`3.13.4` → `3.13.4_2`, same upstream release), which
+failed the supply-chain lock freshness check. Homebrew's GDAL isn't
+shipped or linked; it is the network canaries' control `ogrinfo` and
+`gdal_translate`.
+
+**The tarball.** `ngtcp2-1.27.1.tar.xz` from GitHub: sha256
+`efca0b48…67b4`, the checksum Homebrew's formula carries. 1.27.1
+copies a validated path's DCID flags before it starts path
+validation. The release names no CVE, so this is a regular pin move.
+
+**Suites on 1.27.1 and gdal 3.13.4_2:**
+
+```text
+[brew-pins] PASS: dev/g1/fetch-ngtcp2.sh pins libngtcp2 1.27.1, Homebrew's release
+[g1-ngtcp2] PASS: ngtcp2 1.27.1 + crypto_ossl (dev/deps' OpenSSL 3.5.10) in .../dev/g1/build-ngtcp2/prefix
+[g1-commo] G1.2 comms stack OK — dylibs + jar staged in .../dev/g1/native-dist
+[quic-test] PASS: commo streams over QUIC, refuses a clientAuth-only server certificate, names a failed handshake's cause, and delivers peer to peer over QUIC
+[tls-floor] PASS: TLS 1.1 refused; TLS 1.2 forward-secret AEAD only, older suites behind the legacy switch; every TLS 1.3 group reached, hybrid post-quantum included
+[commo-https] PASS: commo's https path verifies the CA it is given; refuses another CA, a wrong host name and a client-only certificate; holds the TLS 1.2 floor unless legacy TLS compatibility is on; doesn't crash
+[gdal-network] PASS: layer files open without reaching the network
+[gdal-network-raster] PASS: imagery and elevation open without reaching the network
+Executed 542 tests, with 1 test skipped and 0 failures (0 unexpected)
+[brew-pins] PASS: 9 Homebrew packages match Brewfile.lock.json
+```
