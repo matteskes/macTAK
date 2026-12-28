@@ -2,7 +2,7 @@
   "entries": {
     "autoconf": "2.73",
     "cmake": "4.5.2",
-    "gdal": "3.13.4",
+    "gdal": "3.13.4_2",
     "googletest": "1.18.0",
     "meson": "1.13.1",
     "ninja": "1.13.2",
