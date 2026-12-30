@@ -286,6 +286,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- ngtcp2, static in commo, moves from 1.27.0 to 1.27.1, Homebrew's
+  current `libngtcp2` release (`dev/g1/fetch-ngtcp2.sh`; `dev/g1/NOTES.md`
+  §G1.50). 1.27.1 copies a validated path's DCID flags before it starts
+  path validation; the release names no CVE. The tarball's checksum
+  matches Homebrew's formula. QUIC, the TLS floor, commo HTTPS and the
+  app tests pass on 1.27.1.
+
+- `Brewfile.lock.json` follows Homebrew to gdal 3.13.4_2 (the network
+  tests' control `ogrinfo` and `gdal_translate` only), which failed CI's
+  lock freshness check. Both GDAL network canaries pass on 3.13.4_2
+  (`dev/g1/NOTES.md` §G1.50).
+
 - Every library the app ships moves off Homebrew, to macTAK's own builds
   from pinned upstream source (#386), part a:
   - **Built in `dev/deps`:** minizip (zlib 1.4's `contrib/minizip`),
