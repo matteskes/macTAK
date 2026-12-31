@@ -2445,7 +2445,7 @@ The app makes the store (`fileinfodb.sqlite` per suite) and the watcher, and sta
 
 **Not as 5.5:**
 
-- **Map Select** is greyed out until G4.5c3. **Send, Download and the transfer log** are greyed out until G5; **Lasso** until G4.5e.
+- **Map Select** landed in G4.5c3. **Send, Download and the transfer log** are greyed out until G5; **Lasso** until G4.5e.
 - **Header buttons.** The Overlay Manager here is a sidebar tree, so a package's header buttons (Edit, Add, Save, Delete Contents) are in a menu on its row, and a file's long press is its context menu.
 - **The discard prompt** asks at quit: the sidebar's Overlay Manager is never closed.
 - **Images and attachments.** macTAK has no image viewer or attachments gallery: an image, or a file with no handler, opens in the system's app, and an attached item's attachments open as its folder.
@@ -2473,6 +2473,93 @@ The app makes the store (`fileinfodb.sqlite` per suite) and the watcher, and sta
 - **A/B:**
   - without the rebase after a save, 2 tests fail (the package stays modified);
   - without the manifest's named content, the removal test fails.
+
+## G4.5c3 as built (`g4/map-select-tool`)
+
+5.5's map select, read at the pin: `missionpackage.MapItemSelectTool`,
+`map_item_select_tool_view.xml`, `MissionPackageMapOverlay.startMapSelectTool`,
+and `MissionPackageReceiver` (`MISSIONPACKAGE_MAPSELECT`, `findMapItem`).
+
+**What 5.5 does.** Create or a package's Add opens "Select Items". Map
+Select starts `MapItemSelectTool` with the callback
+`MISSIONPACKAGE_MAPSELECT` and, for a package, its `MissionPackageUID`.
+The title is "Add to " and the package's name, or "Data Package". Multi-
+select is the default. The prompt is "Tap to select/deselect map items."
+The panel has the title, Clear, Done, the selected items with a delete on
+each row, and a close control. Clear empties the selection. Done ends the
+tool and sends the uids. Close ends it and sends none. Back removes the
+last selected item, and ends the tool when none are left. A click on an
+item toggles it. A click on the ground does nothing. A refused item toasts
+"Cannot select this item." Refused: a `spatialdb::` item with no `file`
+meta; a uid or type on the disallow lists; an item that has a disallow
+key. The package start disallows keys `atakRoleType`, `emergency` and
+`nevercot`, and types `b-m-p-s-p-i` and `self`. A shape's centre
+(`shapeUID` or `assocSetUID`) selects the shape. An R&B endpoint with
+`rabUUID` selects the line. Each selected item gets a highlight marker,
+`asset:/icons/outline.png`, not clickable. The receiver maps each uid
+through `findMapItem`: a route waypoint (`b-m-p-w`) becomes its route;
+a shape centre becomes its shape. No item left toasts "No map item
+selected" and opens the list. With no package uid, the list opens and
+New or Existing runs, with the attachments choice from "Select Items".
+With a package uid, the list opens at the package and the items are
+added, unsaved, with that attachments choice.
+
+**The port.**
+
+- `MacTAKComms/Map/MapItemSelectTool.swift`: the selection, the package
+  disallow lists, toggle, Clear, the row delete, Back, Done and close.
+  `MapSelectLookup` names the item a uid is: a route, an R&B line, a
+  marker, a contact, or this client. A waypoint (`b-m-p-w`) is its route.
+- `MapTools` runs map select as one more tool. A route point stays a
+  route point for it; the other tools still take that point as the ground.
+- The app: Map Select starts the tool with "Add to " and the package
+  name, or "Data Package". While it runs, a route line and an R&B line
+  go to the tool. The panel (`MapItemSelectView`) sits over the map.
+  Done with a package opens the list and `addMapItems` with the
+  attachments choice from "Select Items". Done with no package opens the
+  list and New or Existing. Close, or Done with nothing selected, toasts
+  "No map item selected" and opens the list.
+- Each selected item gets 5.5's `outline.png` (50×50), copied from the
+  pin into `dev/g2/render/resources/assets/icons`. The highlight is not
+  a click target of its own: a click on it is a click on the item.
+
+**Not as 5.5:**
+
+- **Shapes.** Centre points and `shapeUID` come with G4.5d and G4.17.
+- **Contacts.** A contact with a role is refused (`atakRoleType`), as
+  5.5 refuses it. A contact has no package CoT here (G4.5c2).
+- **Features.** A file-overlay feature is refused. 5.5 refuses a
+  `spatialdb` item with no `file`, and its tool still notes vector
+  features as unfinished. A feature is not a package map item here.
+- **R&B ends.** A line's end fixed on the ground is an Overlay Manager
+  row, not a map marker. A click on the line selects the line.
+- **The panel** is over the map. 5.5 shows a drop-down. Back is a
+  button; the Mac has no Android Back key.
+- **Allow lists.** The package start sets none, so the port keeps the
+  disallow lists only.
+
+**Gate:**
+
+- **`MapItemSelectToolTests`** (9 tests): toggle; the ground; self, SPI
+  and the three disallow keys refused; a feature refused; a waypoint as
+  its route; Clear, the row delete and Back; Done keeps the uids and
+  close drops them; Done with nothing selected; the lookup's waypoint
+  and a marker's `emergency` key.
+- **`MapToolsTests`**: starting map select ends the running tool, and a
+  route point stays with map select.
+- **`make test-app`:**
+
+```text
+Test Suite 'MapItemSelectToolTests' passed at 2026-12-30 20:58:52.620.
+     Executed 9 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Suite 'MacTAKCommsTests.xctest' passed at 2026-12-30 21:01:55.823.
+     Executed 552 tests, with 1 test skipped and 0 failures (0 unexpected) in 295.725 (295.817) seconds
+```
+
+- **Hand check:** `make app` built `build/MacTAK.app`, and the bundle
+  carries `assets/icons/outline.png`. The app launched. The click path
+  was not driven: assistive access and screen capture were denied, so
+  the panel, the outline and Done into a package still need a look.
 
 ## #334 as built (`g4/elevation-sources`)
 

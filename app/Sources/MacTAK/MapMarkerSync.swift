@@ -48,6 +48,8 @@ final class MapMarkerSync {
     private let routeEditor: RouteEditor
     private let units: UnitPreferences
     private let visibility: MapVisibility
+    /// Map Select's highlights (G4.5c3); nil until the app sets it.
+    var mapSelect: MapItemSelectTool?
     private var timer: Timer?
     /// What the engine has, by uid; nil until the map takes markers.
     private var sent: [String: Marker]?
@@ -57,6 +59,8 @@ final class MapMarkerSync {
     private(set) var icons: [String: MarkerIcon] = [:]
     /// Each route's line where it was last drawn, by route id.
     private(set) var routeLines: [(route: String, points: [CotPoint])] = []
+    /// Each R&B line where it was last drawn, by line id (G4.5c3).
+    private(set) var rangeBearingLines: [(id: String, points: [CotPoint])] = []
 
     /// One line as the engine was last told it.
     struct Line: Equatable {
@@ -111,6 +115,7 @@ final class MapMarkerSync {
             sent = nil   // a map that starts again starts empty
             sentLines = [:]
             routeLines = []
+            rangeBearingLines = []
             return
         }
         var have = sent ?? [:]
@@ -124,6 +129,16 @@ final class MapMarkerSync {
             want[w.uid] = Marker(lat: w.point.lat, lon: w.point.lon, hae: w.point.validAltitude, icon: w.icon,
                                  rotation: nil, label: w.label)
         }
+        // 5.5's outline highlight, not clickable, under the items it marks
+        var highlightUIDs: Set<String> = []
+        for highlight in mapSelect?.highlights ?? [] {
+            highlightUIDs.insert(highlight.uid)
+            want[highlight.uid] = Marker(lat: highlight.point.lat, lon: highlight.point.lon,
+                                         hae: highlight.point.validAltitude,
+                                         icon: MarkerIcon(uri: "asset://icons/outline.png", width: 50, height: 50),
+                                         rotation: nil, label: nil)
+        }
+        host.unclickable = highlightUIDs.union([Self.rabStartUID])
         icons = want.mapValues(\.icon)
         let shown = drawn.filter { visibility.isVisible($0.id) }
         routeLines = shown.compactMap { d in d.graphics.line.map { (d.id, $0.points) } }
@@ -146,13 +161,16 @@ final class MapMarkerSync {
         let style = units.rangeBearingStyle
         var want: [String: Line] = [:]
         var labels: [String: String] = [:]
+        var drawnLines: [(id: String, points: [CotPoint])] = []
         for (line, start, end) in rangeBearing.ends(markers: places) {
             let label = RangeBearing(from: start, to: end).label(style, magnetic: units.magnetic, at: now)
             labels[line.id] = label
             guard visibility.isVisible(line.id) else { continue }
+            drawnLines.append((line.id, [start, end]))
             want["mactak-rab-" + line.id] = Line(points: [start, end], label: label, color: UInt32(bitPattern: line.color),
                                                  width: Float(line.weight), arrow: true)
         }
+        rangeBearingLines = drawnLines
         for r in routes {
             want[r.uid] = Line(points: r.points, label: r.label, color: r.color, width: r.width,
                                style: EngineBridge.LineStyle(rawValue: Int32(r.style.rawValue)) ?? .solid)

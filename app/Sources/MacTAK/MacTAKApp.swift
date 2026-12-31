@@ -58,6 +58,7 @@ struct MacTAKApp: App {
                 .environmentObject(delegate.featureInspector)
                 .environmentObject(delegate.featureEditor)
                 .environmentObject(delegate.meshEncryption)
+                .environmentObject(delegate.mapSelect)
                 .modifier(ImportCancelledAlert(manager: delegate.importManager))
                 .modifier(NetworkResourcesUIModifier(presenter: delegate.networkUI))
                 .modifier(OptionalDataPackagesDialogs(ui: delegate.dataPackagesUI))
@@ -141,6 +142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let featureEditor: FeatureEditor
     /// The map tools, one running at a time; a click goes to the running one.
     private let tools: MapTools
+    /// Map Select for a data package (G4.5c3).
+    let mapSelect = MapItemSelectTool()
     private var mapChanges: [AnyCancellable] = []
     private let watcher: InterfaceWatcher
     /// The map's markers: the contacts and the self position (G3.7b).
@@ -221,7 +224,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         featureActions = FeatureActions(inspector: featureInspector, rangeBearing: connections.rangeBearing)
         featureEditor = FeatureEditor(overlays: host.fileOverlays, settings: settings)
         tools = MapTools(routeEditor: connections.routeEditor, pointDropper: connections.pointDropper,
-                         rangeBearing: connections.rangeBearing, pointEditor: connections.pointEditor)
+                         rangeBearing: connections.rangeBearing, pointEditor: connections.pointEditor,
+                         mapSelect: mapSelect)
+        let items = connections.items
+        mapSelect.resolve = { uid in
+            MapSelectLookup.candidate(uid: uid, items: items, selfUID: me.details.uid,
+                                      selfPoint: me.location?.point,
+                                      selfTitle: me.details.callsign)
+        }
+        mapSelect.routeForWaypoint = { uid in
+            MapSelectLookup.route(containingWaypoint: uid, in: items.routes)?.id
+        }
+        mapSelect.toast = { [networkUI] text in networkUI.toast(text) }
+        markers.mapSelect = mapSelect
         // the Data Packages list (G4.5c2)
         (dataPackages, dataPackagesUI) = Self.makeDataPackages(missionPackages, overlays: connections.overlays,
                                                                notices: notices, networkUI: networkUI,
@@ -293,6 +308,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlayManager.host.dataPackagesUI = ui
             ui.toast = { [networkUI] text in networkUI.toast(text) }
             ui.selectFromOverlays = { tag in overlayManager.startSelect(.dataPackage(tag)) }
+            ui.selectFromMap = { [weak self] packageUID in self?.startMapSelect(packageUID) }
+            mapSelect.finished = { [weak ui] finish in ui?.finishMapSelect(finish) }
             ui.multiSelectDelete = { overlayManager.startSelect(.delete) }
             ui.deleteChecked = { nodes, contents in overlayManager.overlays.delete(nodes, packageContents: contents) }
             ui.packages.showList = { uids in overlayManager.showDataPackages(uids) }
@@ -325,8 +342,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // a click on a route's line shows the route while no tool runs; the
         // route tool takes it as the ground, but its own line does nothing
-        host.routeLineAt = { [markers] place, radius in RouteHit.nearest(markers.routeLines, to: place, within: radius) }
-        host.onLineClick = { hit in
+        host.routeLineAt = { [markers, tools] place, radius in
+            var lines = markers.routeLines
+            // Map Select also takes an R&B line; idle clicks still fall through to the ground.
+            if tools.active == .mapSelect {
+                lines += markers.rangeBearingLines.map { (route: $0.id, points: $0.points) }
+            }
+            return RouteHit.nearest(lines, to: place, within: radius)
+        }
+        host.onLineClick = { [mapSelect, tools] hit in
+            if tools.active == .mapSelect {
+                mapSelect.click(uid: hit.route)
+                return true
+            }
             if routeEditor.editing == hit.route { return true }
             guard tools.isIdle else { return false }
             routeEditor.inspect(hit.route)
@@ -334,7 +362,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         host.lineMenu = { hit in routeActions.lineMenu(for: hit) }
         // a click on a feature shows its details while no tool runs; a tool takes it as the ground (G4.2c2)
-        host.onFeatureClick = { details in
+        host.onFeatureClick = { [mapSelect, tools] details in
+            if tools.active == .mapSelect {
+                mapSelect.clickFeature(hasFile: details.file != nil)
+                return true
+            }
             guard tools.isIdle else { return false }
             featureInspector.inspect(details)
             return true
@@ -353,12 +385,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         connections.mapLocator.altitudeSource = { [host] p in host.altitudeSource(at: p) }
     }
 
+    /// Map Select for a package, or for a new or existing one
+    /// (MissionPackageMapOverlay.startMapSelectTool).
+    private func startMapSelect(_ packageUID: String?) {
+        let name = packageUID.flatMap { dataPackages?.group($0)?.manifest.name } ?? DataPackages.packageName
+        mapSelect.begin(packageUID: packageUID, title: "Add to " + name)
+    }
+
     /// The subscriptions that refresh the map: items, route edits and selections show at once.
     private func followMapChanges() {
         let markers = markers, routeEditor = routeEditor, editor = pointEditor, featureInspector = featureInspector
         // a click, a delete, a placed point or a tool starting shows at once, not at the next tick
         mapChanges = [
             connections.items.changed.sink { markers.refresh() },
+            mapSelect.objectWillChange.sink { _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { markers.refresh() } }
+            },
             routeEditor.objectWillChange.sink { _ in
                 DispatchQueue.main.async { MainActor.assumeIsolated { markers.refresh() } }
             },
@@ -549,6 +591,7 @@ struct ContentView: View {
     @EnvironmentObject private var overlayManager: OverlayModel
     @EnvironmentObject private var featureInspector: FeatureInspector
     @EnvironmentObject private var featureEditor: FeatureEditor
+    @EnvironmentObject private var mapSelect: MapItemSelectTool
 
     var body: some View {
         NavigationSplitView {
@@ -575,6 +618,7 @@ struct ContentView: View {
                     PointDropperPrompt(dropper: pointDropper)
                     PointMovePrompt(editor: pointEditor)
                     RoutePrompt(editor: routeEditor)
+                    MapItemSelectPanel(tool: mapSelect)
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
                 status

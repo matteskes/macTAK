@@ -10,6 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Data Package Map Select (G4.5c3): Map Select on "Select Items" starts
+  5.5's map select. A click toggles a marker, a route (its line or a
+  waypoint) or a range and bearing line. Self, SPI markers, and items
+  with `atakRoleType`, `emergency` or `nevercot` are refused ("Cannot
+  select this item."). Done adds the selection to the package, or goes
+  on to New or Existing. Close, or Done with nothing selected, toasts
+  "No map item selected".
+
 - macTAK builds its own Java runtime (#388, first part): OpenJDK 21.0.13.1
   from the `jdk-21.0.13.1-ga` tag, pinned in `dev/deps/deps.lock` (so the
   CVE watch covers it) and built by `make jdk-runtime`

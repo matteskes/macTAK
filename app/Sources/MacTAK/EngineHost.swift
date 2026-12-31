@@ -164,6 +164,9 @@ final class EngineHost: ObservableObject {
         guard let onMapClick, let engine = markerEngine else { return }
         if let uid = marker(x: x, y: y, scale: scale) {
             onMapClick(.item(uid))
+        } else if let uid = highlightItem(x: x, y: y, scale: scale) {
+            // the outline sits on the item; a click on it is a click on the item
+            onMapClick(.item(uid))
         } else if let g = ground(engine, x: x, y: y) {
             if let hit = line(engine, at: g, x: x, y: y, scale: scale), onLineClick?(hit) == true { return }
             if let f = feature(engine, at: g, x: x, y: y), onFeatureClick?(f) == true { return }
@@ -190,6 +193,14 @@ final class EngineHost: ObservableObject {
         guard let uid = markerEngine?.markerAt(x: x, y: y, radius: Self.markerHitPoints * scale),
               !unclickable.contains(uid) else { return nil }
         return uid
+    }
+
+    /// The item under a map-select highlight, when that highlight is the
+    /// marker the click hit. The highlight is unclickable, so `marker`
+    /// looked through it.
+    private func highlightItem(x: Float, y: Float, scale: Float) -> String? {
+        guard let uid = markerEngine?.markerAt(x: x, y: y, radius: Self.markerHitPoints * scale) else { return nil }
+        return MapItemSelectTool.itemUID(highlight: uid)
     }
 
     private func ground(_ engine: EngineBridge, x: Float, y: Float) -> CotPoint? {

@@ -10,26 +10,29 @@ import Foundation
 public final class MapTools {
     /// The tools, in the order a click goes to them if more than one ran.
     public enum Tool: CaseIterable, Sendable {
-        case route, pointDropper, rangeBearing, pointMove
+        case route, pointDropper, rangeBearing, pointMove, mapSelect
     }
 
     private let routeEditor: RouteEditor
     private let pointDropper: PointDropper
     private let rangeBearing: RangeBearingLines
     private let pointEditor: PointEditor
+    private let mapSelect: MapItemSelectTool
     private var starts: [AnyCancellable] = []
 
     public init(routeEditor: RouteEditor, pointDropper: PointDropper, rangeBearing: RangeBearingLines,
-                pointEditor: PointEditor) {
+                pointEditor: PointEditor, mapSelect: MapItemSelectTool) {
         self.routeEditor = routeEditor
         self.pointDropper = pointDropper
         self.rangeBearing = rangeBearing
         self.pointEditor = pointEditor
+        self.mapSelect = mapSelect
         starts = [
             routeEditor.$editing.sink { [weak self] in if $0 != nil { self?.endAll(but: .route) } },
             pointDropper.$selected.sink { [weak self] in if $0 != nil { self?.endAll(but: .pointDropper) } },
             rangeBearing.$tool.sink { [weak self] in if $0 != .off { self?.endAll(but: .rangeBearing) } },
             pointEditor.$moving.sink { [weak self] in if $0 != nil { self?.endAll(but: .pointMove) } },
+            mapSelect.$running.sink { [weak self] in if $0 { self?.endAll(but: .mapSelect) } },
         ]
     }
 
@@ -47,7 +50,9 @@ public final class MapTools {
             routeEditor.click(pick, checkpoint: checkpoint)
             return true
         }
-        let pick = groundIfRoutePoint(pick)
+        // Map select keeps a route's point: a waypoint selects its route.
+        // The other tools take that point as the ground there.
+        let pick = active == .mapSelect ? pick : groundIfRoutePoint(pick)
         switch active {
         case .pointDropper:
             // a click on a point it placed shows that point
@@ -58,6 +63,11 @@ public final class MapTools {
             }
         case .rangeBearing: rangeBearing.click(pick)
         case .pointMove: pointEditor.click(pick)
+        case .mapSelect:
+            switch pick {
+            case .item(let uid): mapSelect.click(uid: uid)
+            case .ground: mapSelect.clickGround()
+            }
         case .route: break
         }
         return true
@@ -75,6 +85,7 @@ public final class MapTools {
         case .pointDropper: pointDropper.selected != nil
         case .rangeBearing: rangeBearing.tool != .off
         case .pointMove: pointEditor.moving != nil
+        case .mapSelect: mapSelect.running
         }
     }
 
@@ -90,6 +101,7 @@ public final class MapTools {
         case .pointDropper: pointDropper.end()
         case .rangeBearing: rangeBearing.endTool()
         case .pointMove: pointEditor.endMove()
+        case .mapSelect: mapSelect.close()
         }
     }
 }
