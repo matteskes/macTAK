@@ -21,6 +21,7 @@ final class MapToolsTests: XCTestCase {
         let dropper: PointDropper
         let rangeBearing = RangeBearingLines(newID: { "rb-1" })
         let editor: PointEditor
+        let mapSelect = MapItemSelectTool()
         let tools: MapTools
 
         init() {
@@ -33,7 +34,7 @@ final class MapToolsTests: XCTestCase {
                                    timeZone: TimeZone(identifier: "UTC")!)
             editor = PointEditor(markers: markers, locate: locate)
             tools = MapTools(routeEditor: routeEditor, pointDropper: dropper, rangeBearing: rangeBearing,
-                             pointEditor: editor)
+                             pointEditor: editor, mapSelect: mapSelect)
         }
 
         /// A point the dropper placed at `p`, with the dropper ended.
@@ -50,6 +51,7 @@ final class MapToolsTests: XCTestCase {
             case .pointDropper: dropper.begin(.affiliation(.hostile))
             case .rangeBearing: rangeBearing.beginTool()
             case .pointMove: editor.beginMove(uid)
+            case .mapSelect: mapSelect.begin(packageUID: nil, title: "Add to Data Package")
             }
         }
     }
@@ -67,6 +69,7 @@ final class MapToolsTests: XCTestCase {
                 XCTAssertEqual(f.dropper.selected != nil, second == .pointDropper, "\(first) → \(second)")
                 XCTAssertEqual(f.rangeBearing.tool != .off, second == .rangeBearing, "\(first) → \(second)")
                 XCTAssertEqual(f.editor.moving != nil, second == .pointMove, "\(first) → \(second)")
+                XCTAssertEqual(f.mapSelect.running, second == .mapSelect, "\(first) → \(second)")
             }
         }
     }
@@ -127,5 +130,28 @@ final class MapToolsTests: XCTestCase {
         XCTAssertEqual(f.editor.inspected, marker.uid)
         XCTAssertEqual(f.markers.markers.count, 1)
         XCTAssertEqual(f.tools.active, .pointDropper, "the dropper keeps running")
+    }
+
+    func testMapSelectKeepsARoutesPoint() throws {
+        let f = Fixture()
+        f.routeEditor.begin()
+        XCTAssertTrue(f.tools.click(.ground(here)))
+        XCTAssertTrue(f.tools.click(.ground(there)))
+        let route = try XCTUnwrap(f.routes.routes.first)
+        let routePoint = try XCTUnwrap(route.points.first { $0.isWaypoint }?.uid)
+        f.routeEditor.end()
+
+        var seen: [String] = []
+        f.mapSelect.routeForWaypoint = { uid in uid == routePoint ? route.id : nil }
+        f.mapSelect.resolve = { uid in
+            seen.append(uid)
+            return MapSelectCandidate(uid: uid, type: "b-m-r", title: "Route 1", point: self.here)
+        }
+        f.mapSelect.begin(packageUID: "pkg", title: "Add to Pack")
+        XCTAssertTrue(f.tools.click(.item(routePoint)))
+        XCTAssertEqual(seen, [route.id], "a waypoint selects its route")
+        XCTAssertEqual(f.mapSelect.chosen.map(\.uid), [route.id])
+        XCTAssertTrue(f.tools.click(.ground(elsewhere)))
+        XCTAssertEqual(f.mapSelect.chosen.map(\.uid), [route.id], "the ground does nothing")
     }
 }

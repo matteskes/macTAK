@@ -1,7 +1,7 @@
 // DataPackagesUI.swift — the Data Packages list's dialogs (G4.5c2), as ATAK
 // 5.5 shows them; what each does is DataPackages' (MacTAKComms):
 //
-// - "Select Items" (promptAddItems): tiles Map Select (G4.5c3), File Select
+// - "Select Items" (promptAddItems): tiles Map Select, File Select
 //   and Overlays, with "Include attachments in the data package";
 // - File Select: "Select Files to Import", files only; none chosen toasts
 //   "No Files Were Selected to Import!";
@@ -107,6 +107,8 @@ final class DataPackagesUI: ObservableObject {
     var toast: ((String) -> Void)?
     /// The Overlay Manager's select for a package (HierarchyListUserMissionPackage).
     var selectFromOverlays: ((String?) -> Void)?
+    /// Map Select (MissionPackageMapOverlay.startMapSelectTool).
+    var selectFromMap: ((String?) -> Void)?
     /// The Overlay Manager's Multi-Select delete (HierarchyListUserDelete).
     var multiSelectDelete: (() -> Void)?
     /// The Overlay Manager's delete of checked rows, contents or not.
@@ -144,6 +146,24 @@ final class DataPackagesUI: ObservableObject {
         } else {
             // a new or existing package; MissionPackageExportMarshal(context): the box unchecked
             export(DataPackageExport(paths: paths), includeAttachments: false)
+        }
+    }
+
+    /// MISSIONPACKAGE_MAPSELECT: the items Done kept, or none when the tool
+    /// closed. Empty toasts "No map item selected" and opens the list.
+    func finishMapSelect(_ finish: MapSelectFinish) {
+        let uids = finish.done ? finish.uids : []
+        guard !uids.isEmpty else {
+            toast?(MapItemSelectTool.noneSelectedText)
+            packages.showList?(finish.packageUID.map { [$0] } ?? [])
+            return
+        }
+        if let uid = finish.packageUID {
+            packages.showList?([uid])
+            packages.addMapItems(uid, includeAttachments: packages.includeAttachments, uids)
+        } else {
+            packages.showList?([])
+            export(DataPackageExport(uids: uids), includeAttachments: packages.includeAttachments)
         }
     }
 
@@ -417,8 +437,9 @@ private struct SelectItemsSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Select Items").font(.headline)
             Toggle("Include attachments in the data package", isOn: $includeAttachments)
-            Tile(title: "Map Select", symbol: "hand.tap", disabled: true,
-                 help: "Adding items by clicking them on the map comes with G4.5c3") { }
+            Tile(title: "Map Select", symbol: "hand.tap") {
+                choose { ui.selectFromMap?(request.packageUID) }
+            }
             Tile(title: "File Select", symbol: "doc.badge.plus") { choose { ui.selectFiles(for: request.packageUID) } }
             Tile(title: "Overlays", symbol: "square.3.layers.3d") {
                 choose { ui.selectFromOverlays?(request.packageUID) }
